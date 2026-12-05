@@ -14,5 +14,5 @@
 	{:else}
 		{@render children()}
 	{/if}
-	<Footer {publicMode} />
+	<Footer />
 </div>

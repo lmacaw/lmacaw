@@ -12,7 +12,6 @@
 		<p>Images come from the maintainers and from openly licensed Openverse sources. Each image’s source, creator and licence are shown in its detail view.</p>
 		{#if data.mode === 'public'}
 			<p>lmacaw.meme has no accounts for visitors and keeps no personal data about them.</p>
-			<p>To ask for an image to be removed, write to <a href="mailto:hello@lmacaw.meme">hello@lmacaw.meme</a>.</p>
 		{/if}
 	</div>
 </main>

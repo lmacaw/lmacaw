@@ -120,3 +120,22 @@ test('lists signed thumbnail URLs from one hourly signature, falling back to the
 	expect(unsigned.map((item: { id: string; thumbnail_url: string }) => item.thumbnail_url))
 		.toEqual(unsigned.map((item: { id: string }) => `/api/v1/items/${item.id}/media?size=thumbnail`));
 });
+
+test('sort=old pages oldest first with cursors: the exact reverse of sort=new, in search and shared views too', async () => {
+	const owner = await user();
+	await seed(owner, 130);
+	const newest = await walk(owner, 'scope=library');
+	expect(newest).toHaveLength(130);
+	expect(await walk(owner, 'scope=library&sort=new')).toEqual(newest);
+	expect(await walk(owner, 'scope=library&sort=old')).toEqual([...newest].reverse());
+	const cats = await walk(owner, 'scope=library&q=cat');
+	expect(await walk(owner, 'scope=library&q=cat&sort=old')).toEqual([...cats].reverse());
+	const shared = await walk(null, 'scope=shared', publicBindings);
+	expect(await walk(null, 'scope=shared&sort=old', publicBindings)).toEqual([...shared].reverse());
+});
+
+test.each(['popular', 'random', 'OLD', ''])('rejects unknown sort %j', async (sort) => {
+	const response = await GET(listEvent(await user(), `?sort=${sort}`));
+	expect(response.status).toBe(400);
+	expect(await response.json()).toEqual({ error: 'Invalid sort' });
+});

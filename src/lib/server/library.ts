@@ -61,7 +61,8 @@ type ItemPatch = Partial<Omit<InitialFields, 'extractedText'> & {
 	shared: boolean;
 	favorite: boolean;
 }>;
-type ListOptions = { scope?: string | null; collection?: string | null; query?: string; page?: number; cursor?: Cursor | null };
+export type Sort = 'new' | 'old';
+type ListOptions = { scope?: string | null; collection?: string | null; query?: string; page?: number; cursor?: Cursor | null; sort?: Sort };
 /** The (created_at, id) of the last item shown: the next page starts after it. */
 export type Cursor = { createdAt: number; id: string };
 
@@ -147,7 +148,7 @@ const typeFilters: Record<MediaType, [string, string[]]> = {
 	audio: ['i.content_type LIKE ?', ['audio/%']]
 };
 
-export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null }: ListOptions):
+export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null, sort = 'new' }: ListOptions):
 	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null }> {
 	const filters: string[] = [];
 	const params: (string | number | null)[] = [];
@@ -198,14 +199,15 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 	}
 
 	if (cursor) {
-		// A row value seeks the (owner|shared, created_at DESC, id DESC) indexes straight to the cursor.
-		filters.push('(i.created_at, i.id) < (?, ?)');
+		// A row value seeks the (owner|shared, created_at DESC, id DESC) indexes straight to the cursor, in either direction.
+		filters.push(`(i.created_at, i.id) ${sort === 'old' ? '>' : '<'} (?, ?)`);
 		params.push(cursor.createdAt, cursor.id);
 	}
 
+	const direction = sort === 'old' ? 'ASC' : 'DESC';
 	const rows = await many<ItemWithAnalysis & { created_at: number }>(env.DB, `
 		${itemWithAnalysis} ${searchJoin}
-		WHERE ${filters.join(' AND ') || '1 = 1'} ORDER BY i.created_at DESC, i.id DESC LIMIT ? OFFSET ?
+		WHERE ${filters.join(' AND ') || '1 = 1'} ORDER BY i.created_at ${direction}, i.id ${direction} LIMIT ? OFFSET ?
 	`, ...params, pageSize + 1, cursor ? 0 : (page - 1) * pageSize);
 	const pageRows = rows.slice(0, pageSize);
 	const hasMore = rows.length > pageSize;

@@ -5,7 +5,7 @@ import { many, now, one, run } from './db';
 import type { Env } from './env';
 import { mediaSigner } from './media-url';
 import { isThumbnailType, sniffImageType } from './media-validation';
-import { ftsQuery, indexItem } from './search';
+import { facetQuery, ftsQuery, indexItem, parseQuery, type MediaType } from './search';
 import { copyObject, deleteObject, newKey, putObject } from './storage';
 
 export type SourceMetadata = ClientSourceMetadata & { title?: string };
@@ -139,6 +139,14 @@ export function decodeCursor(value: string): Cursor | null {
 	return match ? { createdAt: Number(match[1]), id: match[2] } : null;
 }
 
+// Each media type filter as SQL with its bound values; several types match any of them.
+const typeFilters: Record<MediaType, [string, string[]]> = {
+	gif: ['i.content_type = ?', ['image/gif']],
+	image: ['(i.content_type LIKE ? AND i.content_type <> ?)', ['image/%', 'image/gif']],
+	video: ['i.content_type LIKE ?', ['video/%']],
+	audio: ['i.content_type LIKE ?', ['audio/%']]
+};
+
 export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null }: ListOptions):
 	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null }> {
 	const filters: string[] = [];
@@ -162,7 +170,27 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 		}
 	}
 
-	const queryMatch = ftsQuery(query);
+	const { text, tags, creators, types, favorite } = parseQuery(query);
+	// #tag and @creator match item_facets, which indexItem fills from the same fields as item_search.
+	const facets = facetQuery(tags.slice(0, 8), creators.slice(0, 8));
+	if (facets) {
+		filters.push('i.id IN (SELECT item_id FROM item_facets WHERE item_facets MATCH ?)');
+		params.push(facets);
+	}
+	if (types.length) {
+		filters.push(`(${types.map((type) => typeFilters[type][0]).join(' OR ')})`);
+		params.push(...types.flatMap((type) => typeFilters[type][1]));
+	}
+	// Favorites belong to the caller's own items, so an anonymous caller has none.
+	if (favorite && owner !== undefined) {
+		filters.push('i.favorite = 1');
+		if (owner && scope === 'shared') {
+			filters.push('i.owner_id = ?');
+			params.push(owner);
+		}
+	}
+
+	const queryMatch = ftsQuery(text);
 	const searchJoin = queryMatch ? 'JOIN item_search ON item_search.item_id = i.id' : '';
 	if (queryMatch) {
 		filters.push('item_search MATCH ?');
@@ -460,7 +488,7 @@ export async function cleanupDeletedMedia(env: Env, limit = 50): Promise<void> {
 /** `ownerId` is from libraryOwner: null deletes the item whoever owns it. */
 export async function deleteItem(env: Env, ownerId: string | null, id: string): Promise<void> {
 	const db = env.DB;
-	const [, , deleted] = await db.batch<Pick<ItemRecord, 'storage_key' | 'thumbnail_key'>>([
+	const [, , , deleted] = await db.batch<Pick<ItemRecord, 'storage_key' | 'thumbnail_key'>>([
 		db.prepare(`
 			INSERT INTO media_deletions (storage_key, created_at)
 			SELECT storage_key, ? FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id)
@@ -469,6 +497,8 @@ export async function deleteItem(env: Env, ownerId: string | null, id: string): 
 			ON CONFLICT(storage_key) DO NOTHING
 		`).bind(now(), id, ownerId, now(), id, ownerId),
 		db.prepare('DELETE FROM item_search WHERE item_id IN (SELECT id FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id))')
+			.bind(id, ownerId),
+		db.prepare('DELETE FROM item_facets WHERE item_id IN (SELECT id FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id))')
 			.bind(id, ownerId),
 		db.prepare('DELETE FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id) RETURNING storage_key, thumbnail_key')
 			.bind(id, ownerId)

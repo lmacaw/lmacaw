@@ -212,16 +212,34 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 	const pageRows = rows.slice(0, pageSize);
 	const hasMore = rows.length > pageSize;
 	const last = pageRows.at(-1);
-	// The query above proved each item visible to this caller, so tiles load straight from R2 without a Worker hop per thumbnail.
+	const items = await withThumbnails(env, owner, pageRows);
+	return { items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null };
+}
+
+// The query that read `rows` proved each item visible to this caller, so tiles load straight from R2 without a Worker hop per thumbnail.
+async function withThumbnails(env: Env, owner: string | null | undefined, rows: ItemWithAnalysis[]): Promise<ItemDto[]> {
 	const sign = mediaSigner(env);
-	const items = await Promise.all(pageRows.map(async (row) => ({
+	return Promise.all(rows.map(async (row) => ({
 		...mapDto(owner, row),
 		thumbnail_url: sign
 			// No thumbnail (an old copy): the media route serves the original, so sign that with its stored type.
 			? await (row.thumbnail_key ? sign(row.thumbnail_key) : sign(row.storage_key, row.content_type))
 			: `/api/v1/items/${row.id}/media?size=thumbnail`
 	})));
-	return { items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null };
+}
+
+/**
+ * One shared item per UTC day, the same for everyone and with no state: a multiplicative hash of the day
+ * number picks an offset into the shared items in creation order. Null when nothing is shared.
+ */
+export async function memeOfTheDay(env: Env, at = Date.now()): Promise<ItemDto | null> {
+	const count = (await one<{ count: number }>(env.DB, 'SELECT count(*) AS count FROM items WHERE shared = 1'))?.count ?? 0;
+	if (!count) return null;
+	const day = Math.floor(at / 86_400_000);
+	const row = await one<ItemWithAnalysis>(env.DB, `
+		${itemWithAnalysis} WHERE i.shared = 1 ORDER BY i.created_at, i.id LIMIT 1 OFFSET ?
+	`, (day * 2654435761) % count);
+	return row && (await withThumbnails(env, undefined, [row]))[0];
 }
 
 /** A Discord backup job for a new item, due at once (#52). */

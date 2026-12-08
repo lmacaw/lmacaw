@@ -64,6 +64,32 @@ h1, h2, h3, p { margin: 0; }
 .icon-button:focus-visible { outline: 2px solid var(--focus-pink); outline-offset: 2px; }
 .text-button { border: 0; padding: 0; background: none; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
 .text-button:hover { color: var(--text); }
+
+/* Sidebar meta */
+.sidebar-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px 0 0 8px;
+	border-top: 1px solid var(--line);
+	font-size: 11px;
+	color: var(--muted);
+}
+.sidebar-meta a {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.sidebar-meta a:hover {
+	color: var(--text);
+}
+.sidebar-version {
+	color: var(--muted);
+}
+
+/* Hide footer when sidebar is visible */
+.site-shell:has(.sidebar) > .site-footer {
+	display: none;
+}
 .input { width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); transition: border-color .15s; }
 .input::placeholder, .search input::placeholder { color: var(--muted); opacity: 1; }
 .input:focus { border-color: var(--muted); outline: none; }

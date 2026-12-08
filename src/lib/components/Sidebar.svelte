@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
+	import { version } from '../../../package.json';
 	import type { Collection, Scope } from '$lib/types';
 
 	type Props = {
@@ -56,6 +57,11 @@
 			{:else}
 				<button class="icon-button small" aria-label="Sign out" title="Sign out" onclick={onsignout}><Icon name="logout" size={15} /></button>
 			{/if}
+		</div>
+		<div class="sidebar-meta">
+			<a href="/about">About and licences</a>
+			{#if publicMode}<a href="mailto:hello@lmacaw.meme" aria-label="Takedown requests: hello@lmacaw.meme">hello@lmacaw.meme</a>{/if}
+			<span class="sidebar-version">v{version}</span>
 		</div>
 	</div>
 </aside>

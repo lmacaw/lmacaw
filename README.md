@@ -36,15 +36,44 @@ account is needed locally.
 Run `bun run check` and `bun run test` before asking for review; CI runs the same checks and the
 build. Tests run inside workerd through `@cloudflare/vitest-plugin`.
 
-## Deploy
+## Deploying
 
 `wrangler.jsonc` describes the production Worker: the `lmacaw.meme` and `admin.lmacaw.meme` custom
-domains, the bindings, and the public-mode variables. Deploy from an up-to-date `develop`:
+domains, the bindings, the cron, and the public-mode variables.
+
+Every push to `main` (a merged release PR) runs `.github/workflows/deploy.yml`: check, test, build,
+`wrangler d1 migrations apply lmacaw --remote`, `wrangler deploy`, then a `curl` of
+`https://lmacaw.meme/api/health`. Deploys never overlap or cancel each other.
+
+**Migrations run before the new code**, so for a while the previous release runs against the new
+schema. Every migration must stay compatible with the previous release: expand first (add tables,
+nullable columns, indexes), and contract (drop or rename) only in a later release once no deployed
+code uses the old shape.
+
+One-time setup:
+
+1. Create an account-owned Cloudflare API token, scoped to the `lmacaw` account only, with:
+   - Account: Workers Scripts Edit, D1 Edit, Account Settings Read;
+   - Zone `lmacaw.meme`: Workers Routes Edit (the custom domains).
+
+   Bindings to Workers AI, Vectorize and R2 need no extra permission to deploy.
+2. In GitHub, create the environment `production` with deployment branches limited to `main`.
+3. Add the environment secret `CLOUDFLARE_API_TOKEN`. The account id comes from the
+   `CLOUDFLARE_ACCOUNT_ID` environment variable if set, otherwise from the workflow's default.
+4. Optionally add a required reviewer to `production`, so each deploy waits for approval.
+
+Roll back the code with `npx wrangler rollback` (to the previous version) or
+`npx wrangler rollback <version-id>`; `npx wrangler deployments list` shows the ids. Or re-run the
+workflow on an older release through **Run workflow** with a tag selected (allow tags in the
+environment's deployment branches first). Neither undoes a migration, which is why migrations
+must stay backward compatible.
+
+To deploy by hand from an up-to-date `main`:
 
 ```sh
-npx wrangler d1 migrations apply lmacaw --remote
 bun run build
-npx wrangler deploy
+CI=1 npx -y wrangler@4.164.0 d1 migrations apply lmacaw --remote
+npx -y wrangler@4.164.0 deploy
 ```
 
 R2 presigned URLs are optional. Without `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and

@@ -59,6 +59,7 @@
 			{/if}
 		</div>
 		<div class="sidebar-meta">
+			{#if !publicMode}<a href={`https://lmacaw.meme${typeof window === 'undefined' ? '/' : window.location.pathname}`}><Icon name="globe" size={13} />User view</a>{/if}
 			<a href="/about">About and licences</a>
 			{#if publicMode}<a href="mailto:hello@lmacaw.meme" aria-label="Takedown requests: hello@lmacaw.meme">hello@lmacaw.meme</a>{/if}
 			<span class="sidebar-version">v{version}</span>

@@ -78,7 +78,7 @@ export const POST: RequestHandler = async (event) => {
 		return json({ error: 'Invalid collection' }, { status: 400 });
 	}
 	const collectionId = collection?.toLowerCase();
-	if (collectionId && !await one(env.DB, 'SELECT 1 FROM collections WHERE id = ? AND owner_id = ?', collectionId, caller!.id)) {
+	if (collectionId && !await one(env.DB, 'SELECT 1 FROM collections WHERE id = ? AND (? IS NULL OR owner_id = ?)', collectionId, libraryOwner(env, caller!), libraryOwner(env, caller!))) {
 		return new Response(null, { status: 404 });
 	}
 
@@ -104,7 +104,7 @@ export const POST: RequestHandler = async (event) => {
 			shared: authMode(env) === 'public'
 		});
 		// Duplicates too, so re-adding an image from a collection puts it there.
-		if (collectionId) await addToCollection(env.DB, caller!.id, collectionId, item.id, libraryOwner(env, caller!));
+		if (collectionId) await addToCollection(env.DB, libraryOwner(env, caller!), collectionId, item.id, libraryOwner(env, caller!));
 		const dto = await getItemDto(env, caller!.id, item.id);
 		if (!dto) return new Response(null, { status: 404 });
 		return json({ item: dto, duplicate }, {

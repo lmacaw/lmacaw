@@ -24,7 +24,7 @@ export const POST: RequestHandler = async (event) => {
 	}
 
 	try {
-		await addToCollection(env.DB, caller!.id, params.id.toLowerCase(), body.itemId.toLowerCase(), libraryOwner(env, caller!));
+		await addToCollection(env.DB, libraryOwner(env, caller!), params.id.toLowerCase(), body.itemId.toLowerCase(), libraryOwner(env, caller!));
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		if (error instanceof Error && error.message === 'Collection or item not found') return new Response(null, { status: 404 });

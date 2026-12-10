@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { createCollection, isCollectionName, isCollectionNameConflict, isUuid, listCollections } from '$lib/server/collections';
 import { getEnv } from '$lib/server/env';
+import { libraryOwner } from '$lib/server/library';
 import { readJson, requireRole, trustedOrigin } from '$lib/server/request';
 import type { RequestHandler } from './$types';
 
@@ -11,7 +12,7 @@ export const GET: RequestHandler = async (event) => {
 	if (caller instanceof Response) return caller;
 	const item = url.searchParams.get('item');
 	if (item && !isUuid(item)) return json({ error: 'Invalid item' }, { status: 400 });
-	const collections = await listCollections(env.DB, caller!.id, item?.toLowerCase());
+	const collections = await listCollections(env.DB, libraryOwner(env, caller!), item?.toLowerCase());
 	return json({ collections }, { headers: { 'cache-control': 'private, no-store' } });
 };
 

@@ -25,44 +25,44 @@ export async function createCollection(db: D1Database, ownerId: string, value: s
 	return { id, name };
 }
 
-export async function listCollections(db: D1Database, ownerId: string, itemId: string | null = null): Promise<Collection[]> {
+export async function listCollections(db: D1Database, ownerId: string | null, itemId: string | null = null): Promise<Collection[]> {
 	const rows = await many<{ id: string; name: string; has_item: number }>(db, `
 		SELECT c.id, c.name, EXISTS (
 			SELECT 1 FROM collection_items ci
 			WHERE ci.collection_id = c.id AND ci.item_id = ?
 		) AS has_item
-		FROM collections c WHERE c.owner_id = ?
+		FROM collections c WHERE (? IS NULL OR c.owner_id = ?)
 		ORDER BY lower(c.name), c.id
-	`, itemId, ownerId);
+	`, itemId, ownerId, ownerId);
 	return rows.map(({ id, name, has_item }) => itemId ? { id, name, hasItem: Boolean(has_item) } : { id, name });
 }
 
-export async function renameCollection(db: D1Database, ownerId: string, collectionId: string, value: string): Promise<void> {
+export async function renameCollection(db: D1Database, ownerId: string | null, collectionId: string, value: string): Promise<void> {
 	if (!isCollectionName(value)) throw new Error('Invalid collection name');
-	const row = await one(db, 'UPDATE collections SET name = ? WHERE id = ? AND owner_id = ? RETURNING id', value.trim(), collectionId, ownerId);
+	const row = await one(db, 'UPDATE collections SET name = ? WHERE id = ? AND (? IS NULL OR owner_id = ?) RETURNING id', value.trim(), collectionId, ownerId, ownerId);
 	if (!row) throw new Error('Collection not found');
 }
 
-export async function deleteCollection(db: D1Database, ownerId: string, collectionId: string): Promise<void> {
-	const row = await one(db, 'DELETE FROM collections WHERE id = ? AND owner_id = ? RETURNING id', collectionId, ownerId);
+export async function deleteCollection(db: D1Database, ownerId: string | null, collectionId: string): Promise<void> {
+	const row = await one(db, 'DELETE FROM collections WHERE id = ? AND (? IS NULL OR owner_id = ?) RETURNING id', collectionId, ownerId, ownerId);
 	if (!row) throw new Error('Collection not found');
 }
 
-/** Only items in the caller's library can be collected; `itemOwner` is from libraryOwner (null: any item). */
-export async function addToCollection(db: D1Database, ownerId: string, collectionId: string, itemId: string, itemOwner: string | null = ownerId): Promise<void> {
+/** `ownerId` is from libraryOwner (null: any owner's collection); only items in the caller's library can be collected, `itemOwner` likewise (null: any item). */
+export async function addToCollection(db: D1Database, ownerId: string | null, collectionId: string, itemId: string, itemOwner: string | null = ownerId): Promise<void> {
 	const [insert, existing] = await db.batch([
 		db.prepare(`
 			INSERT INTO collection_items (collection_id, item_id)
 			SELECT c.id, i.id FROM collections c CROSS JOIN items i
-			WHERE c.id = ? AND c.owner_id = ? AND i.id = ? AND i.owner_id = coalesce(?, i.owner_id)
+			WHERE c.id = ? AND (? IS NULL OR c.owner_id = ?) AND i.id = ? AND i.owner_id = coalesce(?, i.owner_id)
 			ON CONFLICT (collection_id, item_id) DO NOTHING
-		`).bind(collectionId, ownerId, itemId, itemOwner),
+		`).bind(collectionId, ownerId, ownerId, itemId, itemOwner),
 		db.prepare(`
 			SELECT ci.item_id FROM collection_items ci
 			JOIN collections c ON c.id = ci.collection_id
 			JOIN items i ON i.id = ci.item_id
-			WHERE c.id = ? AND c.owner_id = ? AND i.id = ? AND i.owner_id = coalesce(?, i.owner_id)
-		`).bind(collectionId, ownerId, itemId, itemOwner)
+			WHERE c.id = ? AND (? IS NULL OR c.owner_id = ?) AND i.id = ? AND i.owner_id = coalesce(?, i.owner_id)
+		`).bind(collectionId, ownerId, ownerId, itemId, itemOwner)
 	]);
 	if (!insert.meta.changes && !existing.results.length) throw new Error('Collection or item not found');
 }

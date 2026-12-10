@@ -174,6 +174,14 @@ test('forbids a moderator from creating an invitation', async () => {
 	await expect(createInvitation(db, moderatorId)).rejects.toThrow('Forbidden');
 });
 
+test('lets a legacy is_admin row create an invitation (rollback self-heal)', async () => {
+	const email = address();
+	await adminUser(email);
+	await run(db, "UPDATE users SET role = 'member', is_admin = 1 WHERE email = ?", email);
+	const legacy = await one<{ id: string }>(db, 'SELECT id FROM users WHERE email = ?', email);
+	await expect(createInvitation(db, legacy!.id)).resolves.toMatch(/^[A-Za-z0-9_-]{43}$/);
+});
+
 test('authenticates a legacy is_admin row as admin (rollback self-heal)', async () => {
 	const email = address();
 	const admin = await adminUser(email);

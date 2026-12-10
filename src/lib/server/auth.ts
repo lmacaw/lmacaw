@@ -268,7 +268,7 @@ export async function createInvitation(db: D1Database, adminId: string): Promise
 	const token = randomToken();
 	const invitation = await one(db, `
 		INSERT INTO invitations (token_hash, created_by, expires_at)
-		SELECT ?, id, ? FROM users WHERE id = ? AND role = 'admin'
+		SELECT ?, id, ? FROM users WHERE id = ? AND (role = 'admin' OR (role = 'member' AND is_admin = 1))
 		RETURNING token_hash
 	`, await hashToken(token), now() + 7 * day, adminId);
 	if (!invitation) throw new Error('Forbidden');

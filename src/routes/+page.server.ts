@@ -10,6 +10,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		user,
 		mode,
 		isAdmin: user?.isAdmin ?? false,
+		role: user?.role ?? null,
 		needsSetup: mode === 'password' && !(await one(env.DB, 'SELECT 1 AS x FROM users LIMIT 1')),
 		mailEnabled: mailConfigured(env),
 		aiEnabled: true as const

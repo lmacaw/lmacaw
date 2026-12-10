@@ -18,7 +18,7 @@
 	let { data } = $props();
 	const user = $derived(data.user);
 	const publicMode = $derived(data.mode === 'public');
-	const publicLibrary = $derived(publicMode && !data.isAdmin);
+	const publicLibrary = $derived(publicMode && data.role !== 'admin' && data.role !== 'moderator');
 	const showLibrary = $derived(publicMode || Boolean(user));
 
 	let email = $state(''), password = $state(''), ready = $state(false);

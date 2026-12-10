@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import type { RequestEvent } from '@sveltejs/kit';
 import { afterEach, expect, test, vi } from 'vitest';
-import { authenticate, createLoginLink, upsertAccessAdmin, type User } from '$lib/server/auth';
+import { authenticate, createLoginLink, upsertAccessUser, type User } from '$lib/server/auth';
 import { run } from '$lib/server/db';
 import type { Env } from '$lib/server/env';
 import { hashPassword } from '$lib/server/password';
@@ -70,7 +70,7 @@ test('emails the sign-in link at the first configured origin', async () => {
 	const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
 	vi.stubGlobal('fetch', fetcher);
 	const email = emailAddress();
-	await upsertAccessAdmin(env.DB, email);
+	await upsertAccessUser(env.DB, email);
 	const { event } = eventFor('/api/v1/session/link', { email }, {
 		bindings: { ...mailBindings, ORIGIN: ' https://primary.example , http://localhost:4173' }
 	});
@@ -155,7 +155,7 @@ test('rejects an invalid session token without setting a cookie', async () => {
 });
 
 test('redeems a valid emailed token only when mail is configured', async () => {
-	const { email } = await upsertAccessAdmin(env.DB, emailAddress());
+	const { email } = await upsertAccessUser(env.DB, emailAddress());
 	const token = await createLoginLink(env.DB, email, null);
 	expect(token).toBeTruthy();
 	const withoutMail = eventFor('/api/v1/session', { token });
@@ -171,7 +171,7 @@ test('returns the same 401 for a wrong password, no account, or an account witho
 	const email = emailAddress();
 	await run(env.DB, 'INSERT INTO users (id, email, created_at, password_hash) VALUES (?, ?, ?, ?)',
 		crypto.randomUUID(), email, Date.now(), await hashPassword(password));
-	const noPassword = await upsertAccessAdmin(env.DB, emailAddress());
+	const noPassword = await upsertAccessUser(env.DB, emailAddress());
 	for (const address of [email, noPassword.email, emailAddress()]) {
 		const { event, cookies } = eventFor('/api/v1/session', { email: address, password: 'a wrong password' });
 		const response = await session.POST(event);
@@ -203,10 +203,12 @@ test.each([{}, { email: 'invalid', password }, { email: 'admin@example.com', pas
 test('restricts invitation creation to administrators and returns the invitation URL', async () => {
 	const path = '/api/v1/invitations';
 	expect((await createInvitation(eventFor(path, undefined).event)).status).toBe(401);
-	const member = { id: crypto.randomUUID(), email: emailAddress(), isAdmin: false };
+	const member = { id: crypto.randomUUID(), email: emailAddress(), role: 'member' as const, isAdmin: false };
 	expect((await createInvitation(eventFor(path, undefined, { user: member }).event)).status).toBe(403);
 
-	const admin = await upsertAccessAdmin(env.DB, emailAddress());
+	const created = await upsertAccessUser(env.DB, emailAddress());
+	await run(env.DB, "UPDATE users SET role = 'admin', is_admin = 1 WHERE email = ?", created.email);
+	const admin = { ...created, role: 'admin' as const, isAdmin: true };
 	const response = await createInvitation(eventFor(path, undefined, { user: admin }).event);
 	expect(response.status).toBe(201);
 	expect(response.headers.get('cache-control')).toBe('no-store');
@@ -228,7 +230,7 @@ test('hides the dev route unless enabled and returns tokens only for eligible ad
 	expect(await missing.json()).toHaveProperty('error');
 
 	expect((await createDevLink(eventFor(path, { email }, { bindings }).event)).status).toBe(404);
-	await upsertAccessAdmin(env.DB, email);
+	await upsertAccessUser(env.DB, email);
 	const enabled = eventFor(path, { email }, { bindings });
 	const response = await createDevLink(enabled.event);
 	expect(response.status).toBe(200);

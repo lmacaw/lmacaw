@@ -36,7 +36,7 @@ async function createUser(): Promise<User> {
 	const id = crypto.randomUUID();
 	const email = `${id}@example.com`;
 	await env.DB.prepare('INSERT INTO users (id, email, created_at) VALUES (?, ?, 0)').bind(id, email).run();
-	return { id, email, isAdmin: false };
+	return { id, email, role: 'member', isAdmin: false };
 }
 
 test.each([

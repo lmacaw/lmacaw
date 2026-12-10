@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { expect, test, vi } from 'vitest';
-import { authenticate, createInvitation, signInWithPassword, upsertAccessAdmin } from '$lib/server/auth';
+import { authenticate, createInvitation, signInWithPassword, upsertAccessUser } from '$lib/server/auth';
 import { many, run } from '$lib/server/db';
 import { POST } from '../src/routes/api/v1/register/+server';
 import { eventFor, user } from './fixtures';
@@ -21,7 +21,9 @@ function register(invitation: unknown, email = emailAddress(), options: { origin
 }
 
 async function invite() {
-	const admin = await upsertAccessAdmin(env.DB, emailAddress());
+	const created = await upsertAccessUser(env.DB, emailAddress());
+	await run(env.DB, "UPDATE users SET role = 'admin', is_admin = 1 WHERE email = ?", created.email);
+	const admin = { ...created, role: 'admin' as const, isAdmin: true };
 	return { admin, invitation: await createInvitation(env.DB, admin.id) };
 }
 

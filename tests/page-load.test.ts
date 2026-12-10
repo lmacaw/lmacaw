@@ -25,7 +25,7 @@ test('returns the page data for an anonymous public visitor', async () => {
 });
 
 test('returns the page data for an Access administrator', async () => {
-	const admin = { id: 'access-admin', email: 'admin@example.com', isAdmin: true };
+	const admin = { id: 'access-admin', email: 'admin@example.com', role: 'admin' as const, isAdmin: true };
 	expect(await loadPage(admin, { AUTH_MODE: 'public' })).toStrictEqual({
 		user: admin, mode: 'public', isAdmin: true, needsSetup: false, mailEnabled: false, aiEnabled: true
 	});

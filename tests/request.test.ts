@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { describe, expect, test } from 'vitest';
 import { now, run } from '$lib/server/db';
 import { allowAttempt, clientAddress, readJson, requireRole, trustedOrigin } from '$lib/server/request';
+import type { User } from '$lib/server/auth';
 
 test.each([
 	[undefined, true],
@@ -41,9 +42,9 @@ test('limits each key to ten attempts and resets expired windows', async () => {
 });
 
 describe('requireRole', () => {
-	const admin = { id: 'a', email: 'a@example.com', isAdmin: true };
-	const member = { id: 'm', email: 'm@example.com', isAdmin: false };
-	const call = (user: typeof admin | null, role: 'anon' | 'member' | 'admin', mode?: string) =>
+	const admin: User = { id: 'a', email: 'a@example.com', role: 'admin', isAdmin: true };
+	const member: User = { id: 'm', email: 'm@example.com', role: 'member', isAdmin: false };
+	const call = (user: User | null, role: 'anon' | 'member' | 'admin', mode?: string) =>
 		requireRole({ locals: { user } }, role, { AUTH_MODE: mode });
 	const status = (result: unknown) => (result instanceof Response ? result.status : 'ok');
 

@@ -4,7 +4,21 @@ import { now, one, run } from './db';
 import { hashPassword, validPassword, verifyPassword } from './password';
 import { allowAttempt, clientAddress, readJson } from './request';
 
-export type User = { id: string; email: string; isAdmin: boolean };
+export type UserRole = 'member' | 'moderator' | 'admin';
+
+export type User = { id: string; email: string; role: UserRole; isAdmin: boolean };
+
+export function roleRank(role: UserRole): number {
+	return { member: 1, moderator: 2, admin: 3 }[role];
+}
+
+type UserRow = { id: string; email: string; role: UserRole; is_admin: number };
+
+function toUser(row: UserRow): User {
+	// A legacy is_admin row left by a rollback still resolves to admin.
+	const role: UserRole = row.role === 'member' && row.is_admin === 1 ? 'admin' : row.role;
+	return { id: row.id, email: row.email, role, isAdmin: role === 'admin' };
+}
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -94,8 +108,8 @@ export async function setupFirstAdmin(
 	const timestamp = now();
 	const [inserted] = await db.batch([
 		db.prepare(`
-			INSERT INTO users (id, email, is_admin, created_at, password_hash)
-			SELECT ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
+			INSERT INTO users (id, email, role, is_admin, created_at, password_hash)
+			SELECT ?, ?, 'admin', 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
 		`).bind(id, email, timestamp, passwordHash),
 		insertSession(db, sessionHash, id, timestamp)
 	]);
@@ -119,8 +133,8 @@ export async function registerWithInvitation(
 	// Only the batch that inserts the new user can consume the invitation or create its session.
 	const [inserted, , , available] = await db.batch([
 		db.prepare(`
-			INSERT INTO users (id, email, created_at, password_hash)
-			SELECT ?, ?, ?, ? FROM invitations
+			INSERT INTO users (id, email, role, is_admin, created_at, password_hash)
+			SELECT ?, ?, 'member', 0, ?, ? FROM invitations
 			WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
 			ON CONFLICT(email) DO NOTHING
 		`).bind(id, email, timestamp, passwordHash, invitationHash, timestamp),
@@ -137,15 +151,16 @@ export async function registerWithInvitation(
 	throw new Error(available.results.length ? 'Email taken' : 'Invalid invitation');
 }
 
-export async function upsertAccessAdmin(db: D1Database, email: string): Promise<User> {
-	const row = await one<{ id: string; email: string }>(db, `
-		INSERT INTO users (id, email, is_admin, created_at)
-		VALUES (?, ?, 1, ?)
-		ON CONFLICT(email) DO UPDATE SET is_admin = 1
-		RETURNING id, email
-	`, crypto.randomUUID(), email.trim().toLowerCase(), now());
-	if (!row) throw new Error('Unable to upsert Access administrator');
-	return { ...row, isAdmin: true };
+export async function upsertAccessUser(db: D1Database, email: string): Promise<User> {
+	const normalized = email.trim().toLowerCase();
+	await run(db, `
+		INSERT INTO users (id, email, role, is_admin, created_at)
+		VALUES (?, ?, 'member', 0, ?)
+		ON CONFLICT(email) DO NOTHING
+	`, crypto.randomUUID(), normalized, now());
+	const row = await one<UserRow>(db, 'SELECT id, email, role, is_admin FROM users WHERE email = ?', normalized);
+	if (!row) throw new Error('Unable to upsert Access user');
+	return toUser(row);
 }
 
 export async function readLoginLinkRequest(request: Request): Promise<{ email: string; invitation: string | null }> {
@@ -207,8 +222,8 @@ export async function redeemLoginLink(db: D1Database, token: string, _adminEmail
 			)
 		`).bind(timestamp, timestamp, linkHash),
 		db.prepare(`
-			INSERT INTO users (id, email, created_at)
-			SELECT ?, email, ?
+			INSERT INTO users (id, email, role, is_admin, created_at)
+			SELECT ?, email, 'member', 0, ?
 			FROM login_links WHERE token_hash = ? AND used_at = -1
 				AND EXISTS (
 					SELECT 1 FROM invitations
@@ -236,12 +251,12 @@ export async function redeemLoginLink(db: D1Database, token: string, _adminEmail
 export async function authenticate(db: D1Database, token: string): Promise<User | null> {
 	if (!tokenFormat.test(token)) return null;
 
-	const row = await one<{ id: string; email: string; is_admin: number }>(db, `
-		SELECT users.id, users.email, users.is_admin
+	const row = await one<UserRow>(db, `
+		SELECT users.id, users.email, users.role, users.is_admin
 		FROM users JOIN sessions ON sessions.user_id = users.id
 		WHERE sessions.token_hash = ? AND sessions.expires_at > ?
 	`, await hashToken(token), now());
-	return row && { id: row.id, email: row.email, isAdmin: row.is_admin === 1 };
+	return row && toUser(row);
 }
 
 export async function logout(db: D1Database, token: string): Promise<void> {
@@ -253,7 +268,7 @@ export async function createInvitation(db: D1Database, adminId: string): Promise
 	const token = randomToken();
 	const invitation = await one(db, `
 		INSERT INTO invitations (token_hash, created_by, expires_at)
-		SELECT ?, id, ? FROM users WHERE id = ? AND is_admin = 1
+		SELECT ?, id, ? FROM users WHERE id = ? AND role = 'admin'
 		RETURNING token_hash
 	`, await hashToken(token), now() + 7 * day, adminId);
 	if (!invitation) throw new Error('Forbidden');

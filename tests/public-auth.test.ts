@@ -3,7 +3,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { handle } from '../src/hooks.server';
 import { resetAccessKeyCache } from '$lib/server/access';
-import { createLoginLink, redeemLoginLink, upsertAccessAdmin } from '$lib/server/auth';
+import { createLoginLink, redeemLoginLink, upsertAccessUser } from '$lib/server/auth';
 import { one, run } from '$lib/server/db';
 import { requireRole } from '$lib/server/request';
 import { POST as dev } from '../src/routes/api/v1/dev/login-link/+server';
@@ -74,20 +74,45 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-test('a valid Access JWT on ADMIN_HOST inserts and promotes an administrator with a stable user ID', async () => {
+test('a valid Access JWT on ADMIN_HOST inserts a member with a stable user ID', async () => {
 	const assertion = await token();
 	const event = hookEvent(bindings.ADMIN_HOST, assertion);
 	await handle({ event, resolve });
-	const admin = event.locals.user;
-	expect(admin).toMatchObject({ email, isAdmin: true });
-	expect(await one(env.DB, 'SELECT id, is_admin, password_hash FROM users WHERE email = ?', email))
-		.toEqual({ id: admin!.id, is_admin: 1, password_hash: null });
+	const member = event.locals.user;
+	expect(member).toMatchObject({ email, role: 'member', isAdmin: false });
+	expect(await one(env.DB, 'SELECT id, role, is_admin, password_hash FROM users WHERE email = ?', email))
+		.toEqual({ id: member!.id, role: 'member', is_admin: 0, password_hash: null });
 
-	await run(env.DB, 'UPDATE users SET is_admin = 0 WHERE id = ?', admin!.id);
+	await run(env.DB, "UPDATE users SET role = 'moderator' WHERE id = ?", member!.id);
 	const next = hookEvent(bindings.ADMIN_HOST, assertion);
 	await handle({ event: next, resolve });
-	expect(next.locals.user).toEqual(admin);
-	expect(await one(env.DB, 'SELECT is_admin FROM users WHERE id = ?', admin!.id)).toEqual({ is_admin: 1 });
+	expect(next.locals.user).toEqual({ ...member, role: 'moderator', isAdmin: false });
+	expect(await one(env.DB, 'SELECT role, is_admin FROM users WHERE id = ?', member!.id))
+		.toEqual({ role: 'moderator', is_admin: 0 });
+});
+
+test('upsertAccessUser creates a new email as a member', async () => {
+	const address = `new-${crypto.randomUUID()}@example.com`;
+	const user = await upsertAccessUser(env.DB, address);
+	expect(user).toMatchObject({ email: address, role: 'member', isAdmin: false });
+	expect(await one(env.DB, 'SELECT role, is_admin FROM users WHERE email = ?', address))
+		.toEqual({ role: 'member', is_admin: 0 });
+});
+
+test('upsertAccessUser preserves a pre-set moderator role', async () => {
+	const address = `mod-${crypto.randomUUID()}@example.com`;
+	const created = await upsertAccessUser(env.DB, address);
+	await run(env.DB, "UPDATE users SET role = 'moderator', is_admin = 0 WHERE email = ?", address);
+	const user = await upsertAccessUser(env.DB, address);
+	expect(user).toEqual({ ...created, role: 'moderator', isAdmin: false });
+});
+
+test('upsertAccessUser preserves a pre-set admin role', async () => {
+	const address = `admin-${crypto.randomUUID()}@example.com`;
+	const created = await upsertAccessUser(env.DB, address);
+	await run(env.DB, "UPDATE users SET role = 'admin', is_admin = 1 WHERE email = ?", address);
+	const user = await upsertAccessUser(env.DB, address);
+	expect(user).toEqual({ ...created, role: 'admin', isAdmin: true });
 });
 
 test('the main host ignores even a valid Access token', async () => {
@@ -116,7 +141,7 @@ test.each(['missing', 'expired', 'wrong-audience', 'wrong-signature'])(
 );
 
 test('public mode ignores an existing session cookie and password mode still accepts it', async () => {
-	const admin = await upsertAccessAdmin(env.DB, 'session@example.com');
+	const admin = await upsertAccessUser(env.DB, 'session@example.com');
 	const loginLink = await createLoginLink(env.DB, admin.email, null);
 	const session = await redeemLoginLink(env.DB, loginLink!);
 	expect(session).toBeTruthy();
@@ -140,7 +165,7 @@ test('the hook sets an anonymous caller when platform bindings are unavailable',
 });
 
 function publicRoute<Path extends NonNullable<RequestEvent['route']['id']>>(path: Path, method = 'POST') {
-	return eventFor(path, `https://${bindings.ADMIN_HOST}${path}`, { id: 'admin', email, isAdmin: true }, {
+	return eventFor(path, `https://${bindings.ADMIN_HOST}${path}`, { id: 'admin', email, role: 'admin', isAdmin: true }, {
 		method, headers: { origin: 'https://untrusted.example' },
 		body: method === 'POST' ? 'malformed' : undefined
 	}, undefined, bindings);

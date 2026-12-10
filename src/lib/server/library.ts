@@ -1,8 +1,8 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import type { Item, SourceMetadata as ClientSourceMetadata } from '$lib/types';
-import type { User } from './auth';
+import { roleRank, type User } from './auth';
 import { many, now, one, run } from './db';
-import { authMode, type Env } from './env';
+import type { Env } from './env';
 import { mediaSigner } from './media-url';
 import { isThumbnailType, sniffImageType } from './media-validation';
 import { ftsQuery, indexItem } from './search';
@@ -81,11 +81,11 @@ function mapRow(row: ItemRecord): ItemRow {
 }
 
 /**
- * Whose items a signed-in caller manages: their own in password mode, and every owner's (null) in
- * public mode, where the maintainers look after one shared library.
+ * Whose items a signed-in caller manages: their own for members, and every owner's (null) for
+ * moderators and admins, in either auth mode.
  */
-export function libraryOwner(env: Pick<Env, 'AUTH_MODE'>, user: User): string | null {
-	return authMode(env) === 'public' && user.isAdmin ? null : user.id;
+export function libraryOwner(_env: Pick<Env, 'AUTH_MODE'>, user: User): string | null {
+	return roleRank(user.role) > 1 ? null : user.id;
 }
 
 /** `owner` is from libraryOwner, or undefined for an anonymous caller, who never sees favorites. */

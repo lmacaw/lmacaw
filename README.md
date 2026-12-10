@@ -79,6 +79,29 @@ npx -y wrangler@4.164.0 deploy
 R2 presigned URLs are optional. Without `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and
 `R2_SECRET_ACCESS_KEY` secrets, media streams through the Worker.
 
+### Roles
+
+Every user row carries a `role`: `member`, `moderator`, or `admin`. A moderator can manage
+everyone's items and collections, but only an admin can create invitations. Roles are granted
+and revoked by SQL, with no UI:
+
+```sh
+# Grant moderator / revoke back to member
+npx wrangler d1 execute lmacaw --remote --command \
+  "UPDATE users SET role = 'moderator' WHERE email = 'mod@example.com'"
+npx wrangler d1 execute lmacaw --remote --command \
+  "SELECT email, role FROM users WHERE email = 'mod@example.com'"
+```
+
+Check the `changes` count in the output: 0 means no row matched, usually a wrong email, and
+nothing happened. Revoking is the same UPDATE with `'member'`:
+`UPDATE users SET role = 'member' WHERE email = 'mod@example.com'`. Admins are granted the
+same way, with `role = 'admin'`.
+
+In public mode the person must also be admitted by the Cloudflare Access application on
+`ADMIN_HOST` before the DB role has any effect: Access is the authentication gate, and the
+`role` column is the authorization truth.
+
 ### Discord backup (optional)
 
 An off-site copy of every new original, posted to one Discord webhook by the per-minute cron

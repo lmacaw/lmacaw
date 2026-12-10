@@ -33,6 +33,14 @@
 	};
 	$effect(() => () => observer?.disconnect());
 
+	// Right-click menu: positioned at the pointer, clamped to the viewport. ponytail: mouse only (contextmenu), no long-press touch menu.
+	let menu = $state<{ x: number; y: number; item: Item } | null>(null);
+	const openMenu = (event: MouseEvent, item: Item) => {
+		event.preventDefault();
+		menu = { x: Math.min(event.clientX, window.innerWidth - 188), y: Math.min(event.clientY, window.innerHeight - 144), item };
+	};
+	const closeMenu = () => { menu = null; };
+
 	// The first row is on screen at once: load it eagerly at high priority. Columns come from the CSS grid (auto-fill).
 	let firstRowSize = $state(2);
 	const columns: Attachment<HTMLElement> = (node) => {
@@ -48,6 +56,7 @@
 		{@const src = gif && playing.has(item.id) ? mediaRoute : tileSrc(item)}
 		{@const firstRow = index < firstRowSize}
 		<li class="tile" data-id={item.id}
+			oncontextmenu={(event) => openMenu(event, item)}
 			onpointerenter={gif && mouse ? () => play(item.id, true) : undefined}
 			onpointerleave={gif && mouse ? () => play(item.id, false) : undefined}
 			onfocusin={gif ? () => play(item.id, true) : undefined}
@@ -80,3 +89,15 @@
 		{#each { length: 12 } as _, index (index)}<li class="tile skeleton" aria-hidden="true"></li>{/each}
 	{/if}
 </ul>
+{#if menu}
+	{@const mi = menu.item}
+	{@const menuRoute = `/api/v1/items/${mi.id}/media`}
+	<div class="tile-menu" role="menu" aria-label="Image actions" style={`left:${menu.x}px;top:${menu.y}px`}>
+		<a role="menuitem" href={menuRoute} target="_blank" rel="noreferrer" onclick={closeMenu}>Open image</a>
+		{#if canCopy || (mi.content_type === 'image/gif' && canShareGif)}
+			<button role="menuitem" onclick={() => { oncopy(mi); closeMenu(); }}>{mi.content_type === 'image/gif' && canShareGif ? 'Share GIF' : 'Copy image'}</button>
+		{/if}
+		<a role="menuitem" href={`${menuRoute}?download=1`} download onclick={closeMenu}>Download</a>
+	</div>
+{/if}
+<svelte:window onclick={closeMenu} onkeydown={(event) => { if (event.key === 'Escape') closeMenu(); }} />

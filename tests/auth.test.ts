@@ -1,15 +1,22 @@
 import { env } from 'cloudflare:test';
 import { expect, test, vi } from 'vitest';
 import {
-	authenticate, createInvitation, createLoginLink, normalizeEmail, redeemLoginLink, upsertAccessAdmin
+	authenticate, createInvitation, createLoginLink, normalizeEmail, redeemLoginLink, roleRank,
+	setupFirstAdmin, upsertAccessUser, type User
 } from '$lib/server/auth';
 import { many, now, one, run } from '$lib/server/db';
 
 const db = env.DB;
 const address = () => `${crypto.randomUUID()}@example.com`;
 
+async function adminUser(email: string): Promise<User> {
+	const user = await upsertAccessUser(db, email);
+	await run(db, "UPDATE users SET role = 'admin', is_admin = 1 WHERE email = ?", user.email);
+	return { ...user, role: 'admin', isAdmin: true };
+}
+
 async function adminLink(email: string): Promise<string> {
-	await upsertAccessAdmin(db, email);
+	await adminUser(email);
 	const token = await createLoginLink(db, email, null);
 	if (!token) throw new Error('Expected an administrator link');
 	return token;
@@ -22,7 +29,7 @@ async function memberLink(email: string, invitation: string): Promise<string> {
 }
 
 async function invitationForTest(): Promise<string> {
-	const admin = await upsertAccessAdmin(db, address());
+	const admin = await adminUser(address());
 	return createInvitation(db, admin.id);
 }
 
@@ -133,4 +140,53 @@ test('forbids a member from creating an invitation', async () => {
 	const memberId = crypto.randomUUID();
 	await run(db, 'INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)', memberId, address(), now());
 	await expect(createInvitation(db, memberId)).rejects.toThrow('Forbidden');
+});
+
+test('ranks member below moderator below admin', () => {
+	expect(roleRank('member')).toBe(1);
+	expect(roleRank('moderator')).toBe(2);
+	expect(roleRank('admin')).toBe(3);
+});
+
+test('authenticates the first administrator with the admin role', async () => {
+	const email = address();
+	await run(db, 'DELETE FROM users');
+	const session = await setupFirstAdmin(db, email, 'a long password', email);
+	await expect(authenticate(db, session)).resolves.toMatchObject({ email, role: 'admin', isAdmin: true });
+	expect(await one(db, 'SELECT role, is_admin FROM users WHERE email = ?', email))
+		.toEqual({ role: 'admin', is_admin: 1 });
+});
+
+test('registering via invitation creates a member', async () => {
+	const invitation = await invitationForTest();
+	const email = address();
+	const token = await memberLink(email, invitation);
+	const session = await redeemLoginLink(db, token);
+	await expect(authenticate(db, session!)).resolves.toMatchObject({ email, role: 'member', isAdmin: false });
+	expect(await one(db, 'SELECT role, is_admin FROM users WHERE email = ?', email))
+		.toEqual({ role: 'member', is_admin: 0 });
+});
+
+test('forbids a moderator from creating an invitation', async () => {
+	const moderatorId = crypto.randomUUID();
+	await run(db, "INSERT INTO users (id, email, role, is_admin, created_at) VALUES (?, ?, 'moderator', 0, ?)",
+		moderatorId, address(), now());
+	await expect(createInvitation(db, moderatorId)).rejects.toThrow('Forbidden');
+});
+
+test('lets a legacy is_admin row create an invitation (rollback self-heal)', async () => {
+	const email = address();
+	await adminUser(email);
+	await run(db, "UPDATE users SET role = 'member', is_admin = 1 WHERE email = ?", email);
+	const legacy = await one<{ id: string }>(db, 'SELECT id FROM users WHERE email = ?', email);
+	await expect(createInvitation(db, legacy!.id)).resolves.toMatch(/^[A-Za-z0-9_-]{43}$/);
+});
+
+test('authenticates a legacy is_admin row as admin (rollback self-heal)', async () => {
+	const email = address();
+	const admin = await adminUser(email);
+	await run(db, "UPDATE users SET role = 'member', is_admin = 1 WHERE email = ?", email);
+	const token = await createLoginLink(db, email, null);
+	const session = await redeemLoginLink(db, token!);
+	await expect(authenticate(db, session!)).resolves.toMatchObject({ id: admin.id, role: 'admin', isAdmin: true });
 });

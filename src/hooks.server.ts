@@ -1,6 +1,6 @@
 import type { Handle } from '@sveltejs/kit';
 import { verifyAccessToken } from '$lib/server/access';
-import { authenticate, sessionCookie, upsertAccessAdmin } from '$lib/server/auth';
+import { authenticate, sessionCookie, upsertAccessUser } from '$lib/server/auth';
 import { authMode } from '$lib/server/env';
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -10,7 +10,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		const token = event.request.headers.get('cf-access-jwt-assertion');
 		if (event.url.host === env.ADMIN_HOST && token) {
 			const identity = await verifyAccessToken(token, env);
-			if (identity) event.locals.user = await upsertAccessAdmin(env.DB, identity.email);
+			if (identity) event.locals.user = await upsertAccessUser(env.DB, identity.email);
 		}
 	} else if (env) {
 		const token = event.cookies.get(sessionCookie);

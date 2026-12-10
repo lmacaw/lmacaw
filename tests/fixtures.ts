@@ -63,9 +63,10 @@ export const publicBindings = { AUTH_MODE: 'public' } satisfies Partial<Env>;
 export async function user(isAdmin = false): Promise<User> {
 	const id = crypto.randomUUID();
 	const email = `${id}@example.com`;
-	await env.DB.prepare('INSERT INTO users (id, email, is_admin, created_at) VALUES (?, ?, ?, ?)')
-		.bind(id, email, Number(isAdmin), Date.now()).run();
-	return { id, email, isAdmin };
+	const role = isAdmin ? 'admin' as const : 'member' as const;
+	await env.DB.prepare('INSERT INTO users (id, email, role, is_admin, created_at) VALUES (?, ?, ?, ?, ?)')
+		.bind(id, email, role, Number(isAdmin), Date.now()).run();
+	return { id, email, role, isAdmin };
 }
 
 export function imageInput(overrides: Partial<NewItem> = {}): NewItem {

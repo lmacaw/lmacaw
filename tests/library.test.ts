@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { cleanupDeletedMedia, createItem, deleteItem, saveSharedCopy } from '$lib/server/library';
+import type { User } from '$lib/server/auth';
+import { addToCollection, createCollection } from '$lib/server/collections';
+import { cleanupDeletedMedia, createItem, deleteItem, libraryOwner, listItems, saveSharedCopy, updateItem } from '$lib/server/library';
 import { createTestItem, imageInput, png, unsignedEnv, user, webp, mediaKeys } from './fixtures';
 
 let keysBefore: string[] = [];
@@ -157,4 +159,81 @@ test('queues a backup job for a saved shared copy (#52)', async () => {
 	const copy = await saveSharedCopy(backupEnv, (await user()).id, item.id);
 	expect(copy.duplicate).toBe(false);
 	expect(await backupJobs(copy.item.id)).toEqual([{ state: 'pending', attempts: 0 }]);
+});
+
+const passwordEnv = { ...unsignedEnv, AUTH_MODE: 'password' };
+
+async function moderator(): Promise<User> {
+	const member = await user();
+	await env.DB.prepare("UPDATE users SET role = 'moderator' WHERE id = ?").bind(member.id).run();
+	return { ...member, role: 'moderator', isAdmin: false };
+}
+
+test('in password mode a moderator lists another user’s item, a member does not', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner);
+	const mod = await moderator();
+	const member = await user();
+
+	expect(libraryOwner(passwordEnv, mod)).toBeNull();
+	expect((await listItems(passwordEnv, mod, {})).items.map(({ id }) => id)).toContain(item.id);
+	expect(libraryOwner(passwordEnv, member)).toBe(member.id);
+	expect((await listItems(passwordEnv, member, {})).items.map(({ id }) => id)).not.toContain(item.id);
+});
+
+test('in password mode a moderator lists items in another user’s collection, a member does not', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner);
+	const foreign = await createCollection(env.DB, owner.id, 'Foreign');
+	await addToCollection(env.DB, owner.id, foreign.id, item.id);
+	const mod = await moderator();
+	const member = await user();
+
+	expect((await listItems(passwordEnv, mod, { collection: foreign.id })).items.map(({ id }) => id)).toContain(item.id);
+	expect((await listItems(passwordEnv, member, { collection: foreign.id })).items).toEqual([]);
+});
+
+test('in password mode an admin lists another user’s item', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner);
+	const admin = await user(true);
+
+	expect(libraryOwner(passwordEnv, admin)).toBeNull();
+	expect((await listItems(passwordEnv, admin, {})).items.map(({ id }) => id)).toContain(item.id);
+});
+
+test('in password mode a moderator updates and deletes another user’s item, a member cannot', async () => {
+	const owner = await user();
+	const { item: toUpdate } = await createTestItem(owner);
+	const { item: toDelete } = await createTestItem(owner);
+	const { item: memberTarget } = await createTestItem(owner);
+	const mod = await moderator();
+	const member = await user();
+
+	await updateItem(passwordEnv, libraryOwner(passwordEnv, mod), toUpdate.id, { description: 'Moderated' });
+	expect(await env.DB.prepare('SELECT description FROM items WHERE id = ?').bind(toUpdate.id).first('description'))
+		.toBe('Moderated');
+
+	await deleteItem(passwordEnv, libraryOwner(passwordEnv, mod), toDelete.id);
+	expect(await env.DB.prepare('SELECT id FROM items WHERE id = ?').bind(toDelete.id).first()).toBeNull();
+
+	await expect(updateItem(passwordEnv, libraryOwner(passwordEnv, member), memberTarget.id, { description: 'Nope' }))
+		.rejects.toThrow('Item not found');
+	await expect(deleteItem(passwordEnv, libraryOwner(passwordEnv, member), memberTarget.id))
+		.rejects.toThrow('Item not found');
+	expect(await env.DB.prepare('SELECT id FROM items WHERE id = ?').bind(memberTarget.id).first()).toEqual({ id: memberTarget.id });
+});
+
+test('in password mode an admin updates and deletes another user’s item', async () => {
+	const owner = await user();
+	const { item: toUpdate } = await createTestItem(owner);
+	const { item: toDelete } = await createTestItem(owner);
+	const admin = await user(true);
+
+	await updateItem(passwordEnv, libraryOwner(passwordEnv, admin), toUpdate.id, { description: 'Admin edit' });
+	expect(await env.DB.prepare('SELECT description FROM items WHERE id = ?').bind(toUpdate.id).first('description'))
+		.toBe('Admin edit');
+
+	await deleteItem(passwordEnv, libraryOwner(passwordEnv, admin), toDelete.id);
+	expect(await env.DB.prepare('SELECT id FROM items WHERE id = ?').bind(toDelete.id).first()).toBeNull();
 });

@@ -24,7 +24,7 @@ export const POST: RequestHandler = async (event) => {
 	}
 
 	try {
-		await addToCollection(env.DB, caller!.id, params.id.toLowerCase(), body.itemId.toLowerCase(), libraryOwner(env, caller!));
+		await addToCollection(env.DB, libraryOwner(env, caller!), params.id.toLowerCase(), body.itemId.toLowerCase(), libraryOwner(env, caller!));
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		if (error instanceof Error && error.message === 'Collection or item not found') return new Response(null, { status: 404 });
@@ -42,7 +42,7 @@ export const DELETE: RequestHandler = async (event) => {
 	if (!isUuid(params.id) || !itemId || !isUuid(itemId)) return json({ error: 'Invalid request' }, { status: 400 });
 
 	try {
-		await removeFromCollection(env.DB, caller!.id, params.id.toLowerCase(), itemId.toLowerCase());
+		await removeFromCollection(env.DB, libraryOwner(env, caller!), params.id.toLowerCase(), itemId.toLowerCase());
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		if (error instanceof Error && error.message === 'Collection or item not found') return new Response(null, { status: 404 });

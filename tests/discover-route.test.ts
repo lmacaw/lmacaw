@@ -4,7 +4,7 @@ import { createTestItem, eventFor as routeEvent, user } from './fixtures';
 
 function eventFor(params: Record<string, string> = {}, signedIn = true) {
 	const route = '/api/v1/discover';
-	const actor = signedIn ? { id: 'user', email: 'user@example.com', isAdmin: false } : null;
+	const actor = signedIn ? { id: 'user', email: 'user@example.com', role: 'member' as const, isAdmin: false } : null;
 	return routeEvent(route, `${route}?${new URLSearchParams(params)}`, actor);
 }
 

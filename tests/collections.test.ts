@@ -76,6 +76,36 @@ test('only owners can rename and delete collections, and deletion preserves item
 	expect(await db.prepare('SELECT item_id FROM collection_items WHERE collection_id = ?').bind(collection.id).first()).toBeNull();
 });
 
+test('null owner scope lists, renames, deletes, collects and uncollects across owners', async () => {
+	const foreignItem = crypto.randomUUID();
+	await insertItem(foreignItem, other);
+	const foreign = await createCollection(db, other, 'Foreign');
+	const own = await createCollection(db, owner, 'Own');
+
+	// A null owner means no owner filter; the item owner likewise defaults to it.
+	// (The shared test DB holds other tests' collections, so filter to these two.)
+	const scoped = async (itemId: string | null = null) =>
+		(await listCollections(db, null, itemId)).filter(({ id }) => id === foreign.id || id === own.id);
+	expect(await scoped()).toEqual([foreign, own]);
+	expect(await scoped(foreignItem)).toEqual([
+		{ ...foreign, hasItem: false }, { ...own, hasItem: false }
+	]);
+	await addToCollection(db, null, foreign.id, foreignItem);
+	expect(await scoped(foreignItem)).toEqual([
+		{ ...foreign, hasItem: true }, { ...own, hasItem: false }
+	]);
+	await removeFromCollection(db, null, foreign.id, foreignItem);
+	expect(await scoped(foreignItem)).toEqual([
+		{ ...foreign, hasItem: false }, { ...own, hasItem: false }
+	]);
+	await addToCollection(db, null, foreign.id, foreignItem);
+
+	await renameCollection(db, null, foreign.id, ' Renamed ');
+	expect(await scoped()).toEqual([own, { ...foreign, name: 'Renamed' }]);
+	await deleteCollection(db, null, foreign.id);
+	expect(await scoped()).toEqual([own]);
+});
+
 test.each(['', '   ', 'a'.repeat(81)])('validates collection names (%j)', async (name) => {
 	await expect(createCollection(db, owner, name)).rejects.toThrow('Invalid collection name');
 	const collection = await createCollection(db, owner, 'a'.repeat(80));

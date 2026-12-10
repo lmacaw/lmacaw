@@ -32,11 +32,11 @@ function eventFor<T extends RequestEvent>(method: string, options: {
 	} as unknown as T;
 }
 
-async function createUser(): Promise<User> {
+async function createUser(role: User['role'] = 'member'): Promise<User> {
 	const id = crypto.randomUUID();
 	const email = `${id}@example.com`;
-	await env.DB.prepare('INSERT INTO users (id, email, created_at) VALUES (?, ?, 0)').bind(id, email).run();
-	return { id, email, isAdmin: false };
+	await env.DB.prepare('INSERT INTO users (id, email, role, created_at) VALUES (?, ?, ?, 0)').bind(id, email, role).run();
+	return { id, email, role, isAdmin: role === 'admin' };
 }
 
 test.each([
@@ -113,6 +113,51 @@ test('returns 400 for invalid names and identifiers', async () => {
 		expect(response.status).toBe(400);
 		expect(await response.json()).toEqual({ error: 'Invalid request' });
 	}
+});
+
+test('moderator lists, renames and deletes another user’s collections; member still cannot', async () => {
+	const moderator = await createUser('moderator');
+	const member = await createUser();
+	const other = await createUser();
+	const foreign = await createCollection(env.DB, other.id, 'Foreign');
+	const deletable = await createCollection(env.DB, other.id, 'Deletable');
+
+	expect((await collection.PATCH(eventFor('PATCH', { user: member, id: foreign.id, body: { name: 'Stolen' } }))).status).toBe(404);
+	expect((await collection.DELETE(eventFor('DELETE', { user: member, id: deletable.id }))).status).toBe(404);
+
+	// The shared test DB holds other tests' collections, so match by id rather than listing exactly.
+	const listedBy = async (user: User) => {
+		const response = await collections.GET(eventFor('GET', { user }));
+		return (await response.json() as { collections: { id: string; name: string }[] }).collections;
+	};
+	expect(await listedBy(moderator)).toEqual(expect.arrayContaining([deletable, foreign]));
+
+	expect((await collection.PATCH(eventFor('PATCH', { user: moderator, id: foreign.id, body: { name: 'Renamed' } }))).status).toBe(204);
+	expect((await collection.DELETE(eventFor('DELETE', { user: moderator, id: deletable.id }))).status).toBe(204);
+	const after = await listedBy(moderator);
+	expect(after).toEqual(expect.arrayContaining([{ ...foreign, name: 'Renamed' }]));
+	expect(after.some(({ id }) => id === deletable.id)).toBe(false);
+	// Creating still belongs to the creator, even for a moderator.
+	const created = await collections.POST(eventFor('POST', { user: moderator, body: { name: 'Mine' } }));
+	expect(created.status).toBe(201);
+	const { collection: mine } = await created.json() as { collection: { id: string; name: string } };
+	expect(await listedBy(member)).toEqual([]);
+	expect((await listedBy(other)).some(({ id }) => id === mine.id)).toBe(false);
+	expect(await listedBy(moderator)).toEqual(expect.arrayContaining([mine]));
+
+	// Removing an item from another user's collection: moderator 204, member 404.
+	const removable = await createCollection(env.DB, other.id, 'Removable');
+	const memberItemId = crypto.randomUUID();
+	await env.DB.prepare(`
+		INSERT INTO items (id, owner_id, content_hash, storage_key, content_type, width, height, created_at)
+		VALUES (?, ?, ?, ?, 'image/png', 1, 1, 0)
+	`).bind(memberItemId, other.id, memberItemId, memberItemId).run();
+	await env.DB.prepare('INSERT INTO collection_items (collection_id, item_id) VALUES (?, ?)')
+		.bind(removable.id, memberItemId).run();
+	const removeQuery = `?itemId=${memberItemId}`;
+	expect((await items.DELETE(eventFor('DELETE', { user: member, id: removable.id, items: true, query: removeQuery }))).status).toBe(404);
+	expect((await items.DELETE(eventFor('DELETE', { user: moderator, id: removable.id, items: true, query: removeQuery }))).status).toBe(204);
+	expect(await env.DB.prepare('SELECT item_id FROM collection_items WHERE collection_id = ?').bind(removable.id).first()).toBeNull();
 });
 
 test('returns 404 for foreign collections, invisible items and missing membership', async () => {

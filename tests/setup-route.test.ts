@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { expect, test, vi } from 'vitest';
-import { authenticate, upsertAccessAdmin } from '$lib/server/auth';
+import { authenticate, upsertAccessUser } from '$lib/server/auth';
 import { one, run } from '$lib/server/db';
 import { POST } from '../src/routes/api/v1/setup/+server';
 import { eventFor } from './fixtures';
@@ -35,7 +35,7 @@ test('sets up the first administrator once even when setup requests overlap', as
 });
 
 test('returns 409 if a user already exists at another email', async () => {
-	await upsertAccessAdmin(env.DB, 'another@example.com');
+	await upsertAccessUser(env.DB, 'another@example.com');
 	const { cookies, response } = setup({ email: 'new-admin@example.com', password }, { adminEmail: 'new-admin@example.com' });
 	expect((await response).status).toBe(409);
 	expect(cookies.set).not.toHaveBeenCalled();

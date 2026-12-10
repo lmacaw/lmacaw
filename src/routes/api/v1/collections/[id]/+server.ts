@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { deleteCollection, isCollectionName, isCollectionNameConflict, isUuid, renameCollection } from '$lib/server/collections';
 import { getEnv } from '$lib/server/env';
+import { libraryOwner } from '$lib/server/library';
 import { readJson, requireRole, trustedOrigin } from '$lib/server/request';
 import type { RequestHandler } from './$types';
 
@@ -23,7 +24,7 @@ export const PATCH: RequestHandler = async (event) => {
 	}
 
 	try {
-		await renameCollection(env.DB, caller!.id, params.id.toLowerCase(), body.name);
+		await renameCollection(env.DB, libraryOwner(env, caller!), params.id.toLowerCase(), body.name);
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		if (error instanceof Error && error.message === 'Collection not found') return new Response(null, { status: 404 });
@@ -41,7 +42,7 @@ export const DELETE: RequestHandler = async (event) => {
 	if (!isUuid(params.id)) return json({ error: 'Invalid request' }, { status: 400 });
 
 	try {
-		await deleteCollection(env.DB, caller!.id, params.id.toLowerCase());
+		await deleteCollection(env.DB, libraryOwner(env, caller!), params.id.toLowerCase());
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		if (error instanceof Error && error.message === 'Collection not found') return new Response(null, { status: 404 });

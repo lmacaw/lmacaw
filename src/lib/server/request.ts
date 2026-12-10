@@ -1,6 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import { json } from '@sveltejs/kit';
-import type { User } from './auth';
+import { roleRank, type User } from './auth';
 import { now, one } from './db';
 import { authMode, type Env } from './env';
 
@@ -49,12 +49,13 @@ export async function allowAttempt(db: D1Database, key: string, limit = 10, wind
 }
 
 /**
- * Who may call a route, named by the password-mode role and mapped onto the current mode:
- * - 'anon':   public mode, anyone; password mode, a signed-in member.
- * - 'member': public mode, an admin (there are no members); password mode, a signed-in member.
- * - 'admin':  an admin in both modes (public: a valid Access token on ADMIN_HOST, set by the hook).
+ * Who may call a route, as a minimum rank mapped onto the current mode:
+ * - 'anon':      rank 0 — public mode, anyone; password mode, a signed-in member.
+ * - 'member':    rank 1 — password mode, a signed-in member; public mode, raised to moderator (there are no members).
+ * - 'moderator': rank 2 — a moderator or admin in both modes.
+ * - 'admin':     rank 3 — an admin in both modes (public: a valid Access token on ADMIN_HOST, set by the hook).
  */
-export type Role = 'anon' | 'member' | 'admin';
+export type Role = 'anon' | 'member' | 'moderator' | 'admin';
 
 type RoleEvent = { locals: App.Locals; platform?: App.Platform };
 
@@ -70,6 +71,8 @@ export function requireRole(event: RoleEvent, role: Role, env: Pick<Env, 'AUTH_M
 	if (!user) return mode === 'public'
 		? json({ error: 'Forbidden' }, { status: 403 })
 		: json({ error: 'Unauthorized' }, { status: 401 });
-	if ((role === 'admin' || mode === 'public') && !user.isAdmin) return json({ error: 'Forbidden' }, { status: 403 });
+	const required = { anon: 0, member: 1, moderator: 2, admin: 3 }[role];
+	const minimum = mode === 'public' && required > 0 ? Math.max(required, 2) : required;
+	if (roleRank(user.role) < minimum) return json({ error: 'Forbidden' }, { status: 403 });
 	return user;
 }

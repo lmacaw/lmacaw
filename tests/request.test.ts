@@ -44,7 +44,8 @@ test('limits each key to ten attempts and resets expired windows', async () => {
 describe('requireRole', () => {
 	const admin: User = { id: 'a', email: 'a@example.com', role: 'admin', isAdmin: true };
 	const member: User = { id: 'm', email: 'm@example.com', role: 'member', isAdmin: false };
-	const call = (user: User | null, role: 'anon' | 'member' | 'admin', mode?: string) =>
+	const moderator: User = { id: 'mod', email: 'mod@example.com', role: 'moderator', isAdmin: false };
+	const call = (user: User | null, role: 'anon' | 'member' | 'moderator' | 'admin', mode?: string) =>
 		requireRole({ locals: { user } }, role, { AUTH_MODE: mode });
 	const status = (result: unknown) => (result instanceof Response ? result.status : 'ok');
 
@@ -56,6 +57,10 @@ describe('requireRole', () => {
 		['password', 'anon', null, 401], ['password', 'anon', member, 'ok'],
 		['password', 'member', null, 401], ['password', 'member', member, 'ok'],
 		['password', 'admin', member, 403], ['password', 'admin', admin, 'ok'],
+		['public', 'member', moderator, 'ok'], ['public', 'moderator', moderator, 'ok'],
+		['public', 'moderator', member, 403], ['public', 'admin', moderator, 403],
+		['password', 'moderator', member, 403], ['password', 'moderator', moderator, 'ok'],
+		['password', 'admin', moderator, 403], ['password', 'anon', moderator, 'ok'],
 		[undefined, 'member', null, 401]
 	] as const)('%s mode, %s route, caller %o → %s', (mode, role, user, expected) => {
 		expect(status(call(user, role, mode))).toBe(expected);

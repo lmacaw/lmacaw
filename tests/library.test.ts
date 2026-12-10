@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { User } from '$lib/server/auth';
+import { addToCollection, createCollection } from '$lib/server/collections';
 import { cleanupDeletedMedia, createItem, deleteItem, libraryOwner, listItems, saveSharedCopy, updateItem } from '$lib/server/library';
 import { createTestItem, imageInput, png, unsignedEnv, user, webp, mediaKeys } from './fixtures';
 
@@ -178,6 +179,18 @@ test('in password mode a moderator lists another user’s item, a member does no
 	expect((await listItems(passwordEnv, mod, {})).items.map(({ id }) => id)).toContain(item.id);
 	expect(libraryOwner(passwordEnv, member)).toBe(member.id);
 	expect((await listItems(passwordEnv, member, {})).items.map(({ id }) => id)).not.toContain(item.id);
+});
+
+test('in password mode a moderator lists items in another user’s collection, a member does not', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner);
+	const foreign = await createCollection(env.DB, owner.id, 'Foreign');
+	await addToCollection(env.DB, owner.id, foreign.id, item.id);
+	const mod = await moderator();
+	const member = await user();
+
+	expect((await listItems(passwordEnv, mod, { collection: foreign.id })).items.map(({ id }) => id)).toContain(item.id);
+	expect((await listItems(passwordEnv, member, { collection: foreign.id })).items).toEqual([]);
 });
 
 test('in password mode an admin lists another user’s item', async () => {

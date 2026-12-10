@@ -67,11 +67,11 @@ export async function addToCollection(db: D1Database, ownerId: string | null, co
 	if (!insert.meta.changes && !existing.results.length) throw new Error('Collection or item not found');
 }
 
-export async function removeFromCollection(db: D1Database, ownerId: string, collectionId: string, itemId: string): Promise<void> {
+export async function removeFromCollection(db: D1Database, ownerId: string | null, collectionId: string, itemId: string): Promise<void> {
 	const row = await one(db, `
 		DELETE FROM collection_items
-		WHERE collection_id = (SELECT id FROM collections WHERE id = ? AND owner_id = ?) AND item_id = ?
+		WHERE collection_id = (SELECT id FROM collections WHERE id = ? AND (? IS NULL OR owner_id = ?)) AND item_id = ?
 		RETURNING item_id
-	`, collectionId, ownerId, itemId);
+	`, collectionId, ownerId, ownerId, itemId);
 	if (!row) throw new Error('Collection or item not found');
 }

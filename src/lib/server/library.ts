@@ -142,7 +142,7 @@ export function decodeCursor(value: string): Cursor | null {
 export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null }: ListOptions):
 	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null }> {
 	const filters: string[] = [];
-	const params: (string | number)[] = [];
+	const params: (string | number | null)[] = [];
 	const owner = user === null ? undefined : libraryOwner(env, user);
 
 	if (user === null || scope === 'shared') {
@@ -156,9 +156,9 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 		if (collection) {
 			filters.push(`EXISTS (
 				SELECT 1 FROM collection_items ci JOIN collections c ON c.id = ci.collection_id
-				WHERE ci.item_id = i.id AND c.id = ? AND c.owner_id = ?
+				WHERE ci.item_id = i.id AND c.id = ? AND (? IS NULL OR c.owner_id = ?)
 			)`);
-			params.push(collection, user.id);
+			params.push(collection, owner ?? null, owner ?? null);
 		}
 	}
 

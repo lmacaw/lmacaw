@@ -144,6 +144,20 @@ test('moderator lists, renames and deletes another user’s collections; member 
 	expect(await listedBy(member)).toEqual([]);
 	expect((await listedBy(other)).some(({ id }) => id === mine.id)).toBe(false);
 	expect(await listedBy(moderator)).toEqual(expect.arrayContaining([mine]));
+
+	// Removing an item from another user's collection: moderator 204, member 404.
+	const removable = await createCollection(env.DB, other.id, 'Removable');
+	const memberItemId = crypto.randomUUID();
+	await env.DB.prepare(`
+		INSERT INTO items (id, owner_id, content_hash, storage_key, content_type, width, height, created_at)
+		VALUES (?, ?, ?, ?, 'image/png', 1, 1, 0)
+	`).bind(memberItemId, other.id, memberItemId, memberItemId).run();
+	await env.DB.prepare('INSERT INTO collection_items (collection_id, item_id) VALUES (?, ?)')
+		.bind(removable.id, memberItemId).run();
+	const removeQuery = `?itemId=${memberItemId}`;
+	expect((await items.DELETE(eventFor('DELETE', { user: member, id: removable.id, items: true, query: removeQuery }))).status).toBe(404);
+	expect((await items.DELETE(eventFor('DELETE', { user: moderator, id: removable.id, items: true, query: removeQuery }))).status).toBe(204);
+	expect(await env.DB.prepare('SELECT item_id FROM collection_items WHERE collection_id = ?').bind(removable.id).first()).toBeNull();
 });
 
 test('returns 404 for foreign collections, invisible items and missing membership', async () => {

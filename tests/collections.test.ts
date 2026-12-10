@@ -76,7 +76,7 @@ test('only owners can rename and delete collections, and deletion preserves item
 	expect(await db.prepare('SELECT item_id FROM collection_items WHERE collection_id = ?').bind(collection.id).first()).toBeNull();
 });
 
-test('null owner scope lists, renames, deletes and collects across owners', async () => {
+test('null owner scope lists, renames, deletes, collects and uncollects across owners', async () => {
 	const foreignItem = crypto.randomUUID();
 	await insertItem(foreignItem, other);
 	const foreign = await createCollection(db, other, 'Foreign');
@@ -94,6 +94,11 @@ test('null owner scope lists, renames, deletes and collects across owners', asyn
 	expect(await scoped(foreignItem)).toEqual([
 		{ ...foreign, hasItem: true }, { ...own, hasItem: false }
 	]);
+	await removeFromCollection(db, null, foreign.id, foreignItem);
+	expect(await scoped(foreignItem)).toEqual([
+		{ ...foreign, hasItem: false }, { ...own, hasItem: false }
+	]);
+	await addToCollection(db, null, foreign.id, foreignItem);
 
 	await renameCollection(db, null, foreign.id, ' Renamed ');
 	expect(await scoped()).toEqual([own, { ...foreign, name: 'Renamed' }]);

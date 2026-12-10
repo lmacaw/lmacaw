@@ -83,20 +83,31 @@ R2 presigned URLs are optional. Without `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, and
 
 Every user row carries a `role`: `member`, `moderator`, or `admin`. A moderator can manage
 everyone's items and collections, but only an admin can create invitations. Roles are granted
-and revoked by SQL, with no UI:
+and revoked by SQL, with no UI. Always set both `role` and `is_admin`: a legacy `is_admin = 1`
+row still resolves to admin, and `is_admin = 1` keeps an admin an admin after a rollback to the
+previous release.
+
+The user row must exist first: in public mode it is created on the person's first Access login
+to `ADMIN_HOST`, after which the grant applies; in password mode the user must have registered
+via invitation first.
 
 ```sh
-# Grant moderator / revoke back to member
-npx wrangler d1 execute lmacaw --remote --command \
-  "UPDATE users SET role = 'moderator' WHERE email = 'mod@example.com'"
-npx wrangler d1 execute lmacaw --remote --command \
-  "SELECT email, role FROM users WHERE email = 'mod@example.com'"
+# Grant moderator
+npx -y wrangler@4.164.0 d1 execute lmacaw --remote --command \
+  "UPDATE users SET role = 'moderator', is_admin = 0 WHERE email = 'mod@example.com'"
+# Revoke back to member
+npx -y wrangler@4.164.0 d1 execute lmacaw --remote --command \
+  "UPDATE users SET role = 'member', is_admin = 0 WHERE email = 'mod@example.com'"
+# Grant admin
+npx -y wrangler@4.164.0 d1 execute lmacaw --remote --command \
+  "UPDATE users SET role = 'admin', is_admin = 1 WHERE email = 'mod@example.com'"
+# Verify
+npx -y wrangler@4.164.0 d1 execute lmacaw --remote --command \
+  "SELECT email, role, is_admin FROM users WHERE email = 'mod@example.com'"
 ```
 
-Check the `changes` count in the output: 0 means no row matched, usually a wrong email, and
-nothing happened. Revoking is the same UPDATE with `'member'`:
-`UPDATE users SET role = 'member' WHERE email = 'mod@example.com'`. Admins are granted the
-same way, with `role = 'admin'`.
+Check the `changes` count in the output: 0 means no row matched, usually a wrong email (or a
+user who has not logged in / registered yet), and nothing happened.
 
 In public mode the person must also be admitted by the Cloudflare Access application on
 `ADMIN_HOST` before the DB role has any effect: Access is the authentication gate, and the

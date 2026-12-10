@@ -15,7 +15,7 @@ export function roleRank(role: UserRole): number {
 type UserRow = { id: string; email: string; role: UserRole; is_admin: number };
 
 function toUser(row: UserRow): User {
-	// A legacy is_admin row left by a rollback still resolves to admin.
+	// Self-heal for legacy is_admin rows; keep in sync with createInvitation guard and README Roles.
 	const role: UserRole = row.role === 'member' && row.is_admin === 1 ? 'admin' : row.role;
 	return { id: row.id, email: row.email, role, isAdmin: role === 'admin' };
 }
@@ -265,6 +265,7 @@ export async function logout(db: D1Database, token: string): Promise<void> {
 }
 
 export async function createInvitation(db: D1Database, adminId: string): Promise<string> {
+	// Keep in sync with toUser's self-heal and the README Roles procedure.
 	const token = randomToken();
 	const invitation = await one(db, `
 		INSERT INTO invitations (token_hash, created_by, expires_at)

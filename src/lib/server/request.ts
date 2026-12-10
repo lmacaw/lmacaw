@@ -71,7 +71,7 @@ export function requireRole(event: RoleEvent, role: Role, env: Pick<Env, 'AUTH_M
 	if (!user) return mode === 'public'
 		? json({ error: 'Forbidden' }, { status: 403 })
 		: json({ error: 'Unauthorized' }, { status: 401 });
-	const required = { anon: 0, member: 1, moderator: 2, admin: 3 }[role];
+	const required = role === 'anon' ? 0 : roleRank(role);
 	const minimum = mode === 'public' && required > 0 ? Math.max(required, 2) : required;
 	if (roleRank(user.role) < minimum) return json({ error: 'Forbidden' }, { status: 403 });
 	return user;

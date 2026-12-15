@@ -5,6 +5,8 @@
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import Gallery from '$lib/components/Gallery.svelte';
 	import DetailDialog from '$lib/components/DetailDialog.svelte';
+	import ReportDialog from '$lib/components/ReportDialog.svelte';
+	import ReviewQueue from '$lib/components/ReviewQueue.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { lightDismiss } from '$lib/dialog';
@@ -44,7 +46,10 @@
 		headerAway = y > lastScrollY && y > 80;
 		lastScrollY = y;
 	}
-	const scope = $derived<Scope>(publicLibrary ? 'shared' : selectedScope);
+	const canModerate = $derived(data.role === 'moderator' || data.role === 'admin');
+	const reviewScope = (value: Scope) => value === 'reports';
+	const scope = $derived<Scope>(publicLibrary ? 'shared' : reviewScope(selectedScope) && !canModerate ? 'library' : selectedScope);
+	let reporting = $state<string | null>(null);
 	let theme = $state<'system' | 'light' | 'dark'>('system'), menuOpen = $state(false), dragging = $state(false);
 	let items: Item[] = $state([]), loaded = $state(false), loadFailed = $state(false), hasMore = $state(false), loadingMore = $state(false), moreFailed = $state(false), nextCursor: string | null = null, semanticAvailable = $state(false);
 	let discoveries: Discovery[] = $state([]), discovering = $state(false);
@@ -56,7 +61,7 @@
 	let requestNumber = 0, searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const collectionName = $derived(collections.find((collection) => collection.id === selectedCollection)?.name ?? 'Collection');
-	const title = $derived({ library: 'Library', favorites: 'Favorites', shared: 'Shared', discover: 'Discover', collection: collectionName }[scope]);
+	const title = $derived({ library: 'Library', favorites: 'Favorites', shared: 'Shared', discover: 'Discover', collection: collectionName, reports: 'Reports' }[scope]);
 
 	// A message that offers a download stays longer, so there is time to reach its link.
 	function notify(text: string, download: Item | null = null, duration = download ? 10000 : 4000) {
@@ -70,7 +75,7 @@
 
 	// Loads the first page, or with `more` the page after the last one shown. Actions update `items` in place instead of refetching.
 	async function refresh(more = false) {
-		if (scope === 'discover' || (more && !nextCursor)) return;
+		if (scope === 'discover' || reviewScope(scope) || (more && !nextCursor)) return;
 		const requestId = ++requestNumber;
 		loadingMore = more; moreFailed = false;
 		const params = new URLSearchParams({ scope: scope === 'collection' ? 'library' : scope, q: query });
@@ -493,7 +498,7 @@
 		{#if !publicLibrary && user}
 			<Sidebar
 				{scope} {selectedCollection} {collections} {theme} {invitationLink} open={menuOpen}
-				email={user.email} canInvite={data.isAdmin && !publicMode} {publicMode}
+				email={user.email} canInvite={data.isAdmin && !publicMode} {publicMode} {canModerate}
 				onselect={select} onnewcollection={() => openForm('collection')} oninvite={invite}
 				ontheme={setTheme} onsignout={signOut} onclose={closeMenu}
 			/>
@@ -510,13 +515,13 @@
 					<button class="icon-button" aria-label="Rename collection" title="Rename" onclick={() => openForm('rename')}><Icon name="pencil" size={16} /></button>
 					<button class="icon-button" aria-label="Delete collection" title="Delete collection" onclick={deleteCollection}><Icon name="trash" size={16} /></button>
 				{/if}
-				<div class="search">
+				{#if !reviewScope(scope)}<div class="search">
 					<label class="search-icon" for="search"><Icon name="search" size={15} /><span class="sr-only">Search</span></label>
 					<input id="search" type="search" bind:this={searchInput} onfocus={() => (searchFocused = true)} onblur={() => (searchFocused = false)} placeholder={scope === 'discover' ? 'Search Openverse' : 'Search'} bind:value={query} oninput={queueSearch} onkeydown={(event) => { if (event.key === 'Enter' && scope === 'discover') void discover(); }} />
 					<button class="icon-button search-close" aria-label="Close search" onpointerdown={(event) => event.preventDefault()} onclick={closeSearch}><Icon name="x" size={16} /></button>
-				</div>
+				</div>{/if}
 				{#if !publicLibrary}
-					<button class="button primary add-button" disabled={!ready} onclick={() => openForm('add')}><Icon name="plus" size={15} /><span class="add-label">Add</span></button>
+					{#if !reviewScope(scope)}<button class="button primary add-button" disabled={!ready} onclick={() => openForm('add')}><Icon name="plus" size={15} /><span class="add-label">Add</span></button>{/if}
 					{#if ready}<input hidden bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onchange={(event) => { if (event.currentTarget.files) void stage(event.currentTarget.files); event.currentTarget.value = ''; }} />{/if}
 				{:else}
 					<!-- Public visitors have no sidebar, so the appearance toggle lives here. -->
@@ -526,7 +531,9 @@
 
 			{#if query && scope !== 'discover' && loaded && !semanticAvailable}<p class="subtle-bar">Keyword results only. Semantic search is unavailable.</p>{/if}
 
-			{#if scope === 'discover'}
+			{#if scope === 'reports'}
+				<ReviewQueue onnotify={(text) => notify(text)} />
+			{:else if scope === 'discover'}
 				{#if discoveries.length}
 					<ul class="gallery" aria-label="Openverse results">
 						{#each discoveries as item (item.id)}
@@ -564,8 +571,9 @@
 	<DetailDialog
 		item={current} {canCopy} {canShareGif} {publicLibrary} {publicMode} readonly={scope === 'shared'} collections={itemCollections} message={current ? message : ''} aiEnabled={data.aiEnabled}
 		onclose={() => (current = null)} oncopy={copyImage} onupdate={updateItem} ondelete={removeItem}
-		onsave={saveShared} onretry={retryAi} ontogglecollection={toggleCollection}
+		onsave={saveShared} onretry={retryAi} ontogglecollection={toggleCollection} onreport={(item) => (reporting = item.id)}
 	/>
+	<ReportDialog itemId={reporting} onclose={() => (reporting = null)} onsent={() => notify('Thanks. A moderator will take a look.')} />
 
 	{#if !publicLibrary}<dialog bind:this={formDialog} use:lightDismiss class="form-dialog" aria-labelledby="form-title" onclose={clearStaged}
 		ondragover={(event) => { if (form.kind === 'add') { event.preventDefault(); dropActive = true; } }}

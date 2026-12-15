@@ -9,9 +9,9 @@
 		item: Item | null; canCopy: boolean; canShareGif: boolean; readonly: boolean; publicLibrary: boolean; publicMode: boolean; collections: Collection[]; message: string; aiEnabled: boolean;
 		onclose: () => void; oncopy: (item: Item) => void; onupdate: (item: Item, patch: Record<string, unknown>) => void;
 		ondelete: (item: Item) => void; onsave: (item: Item) => void; onretry: (item: Item) => void;
-		ontogglecollection: (collection: Collection, checked: boolean) => void;
+		ontogglecollection: (collection: Collection, checked: boolean) => void; onreport: (item: Item) => void;
 	};
-	let { item, canCopy, canShareGif, readonly, publicLibrary, publicMode, collections, message, aiEnabled, onclose, oncopy, onupdate, ondelete, onsave, onretry, ontogglecollection }: Props = $props();
+	let { item, canCopy, canShareGif, readonly, publicLibrary, publicMode, collections, message, aiEnabled, onclose, oncopy, onupdate, ondelete, onsave, onretry, ontogglecollection, onreport }: Props = $props();
 	const readOnly = $derived(readonly || publicLibrary);
 	let dialog = $state<HTMLDialogElement>(undefined!);
 	let description = $state(''), tags = $state(''), text = $state(''), loadedId = '', decodedId = $state('');
@@ -64,6 +64,7 @@
 						<button class="icon-button danger" onclick={() => ondelete(item)} aria-label="Delete" title="Delete"><Icon name="trash" /></button>
 					{/if}
 					<span class="spacer"></span>
+					{#if readOnly && item.shared}<button class="icon-button" onclick={() => onreport(item)} aria-label="Report" title="Report"><Icon name="flag" /></button>{/if}
 					<button class="icon-button" onclick={() => dialog.close()} aria-label="Close" title="Close"><Icon name="x" /></button>
 				</div>
 				{#if message}<p class="detail-message" role="status">{message}</p>{/if}

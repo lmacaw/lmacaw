@@ -5,12 +5,12 @@
 	import type { Collection, Scope } from '$lib/types';
 
 	type Props = {
-		scope: Scope; selectedCollection: string; collections: Collection[]; email: string; canInvite: boolean; publicMode: boolean;
+		scope: Scope; selectedCollection: string; collections: Collection[]; email: string; canInvite: boolean; publicMode: boolean; canModerate: boolean;
 		theme: 'system' | 'light' | 'dark'; invitationLink: string; open: boolean;
 		onselect: (scope: Scope, collection?: string) => void; onnewcollection: () => void; oninvite: () => void;
 		ontheme: (value: 'system' | 'light' | 'dark') => void; onsignout: () => void; onclose: () => void;
 	};
-	let { scope, selectedCollection, collections, email, canInvite, publicMode, theme, invitationLink, open, onselect, onnewcollection, oninvite, ontheme, onsignout, onclose }: Props = $props();
+	let { scope, selectedCollection, collections, email, canInvite, publicMode, canModerate, theme, invitationLink, open, onselect, onnewcollection, oninvite, ontheme, onsignout, onclose }: Props = $props();
 	const views = [
 		{ scope: 'library', label: 'Library', icon: 'image' },
 		{ scope: 'favorites', label: 'Favorites', icon: 'heart' },
@@ -40,6 +40,12 @@
 		{:else}
 			<p class="nav-empty">No collections</p>
 		{/each}
+		{#if canModerate}
+			<div class="nav-heading"><span>Review</span></div>
+			<button class="nav-item" class:active={scope === 'reports'} aria-current={scope === 'reports' ? 'page' : undefined} onclick={() => onselect('reports')}>
+				<Icon name="flag" size={16} /><span>Reports</span>
+			</button>
+		{/if}
 	</nav>
 	<div class="sidebar-footer">
 		{#if canInvite}

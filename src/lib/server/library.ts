@@ -210,7 +210,7 @@ export async function listItems(env: Env, user: User | null, { scope, collection
  * them), loaded through the listing's own scope filters, in vector order. Null when semantic search is unavailable.
  */
 async function semanticRows(
-	env: Env, filter: VectorFilter, query: string, queryMatch: string | null, scope: { filters: string[]; params: (string | number)[] }
+	env: Env, filter: VectorFilter, query: string, queryMatch: string | null, scope: { filters: string[]; params: (string | number | null)[] }
 ) {
 	const ids = await semanticIds(env, filter, query);
 	if (ids === null) return null;

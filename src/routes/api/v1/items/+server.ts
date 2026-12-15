@@ -101,9 +101,17 @@ export const POST: RequestHandler = async (event) => {
 		}
 	}
 
+	// Optional fields typed in the Add dialog, checked by createItem like an item patch.
+	const description = form.get('description') ?? '';
+	const tags = form.getAll('tags');
+	if (typeof description !== 'string' || !tags.every((tag) => typeof tag === 'string')) {
+		return json({ error: 'Invalid request' }, { status: 400 });
+	}
+	const initial = description || tags.length ? { description, tags: tags as string[], extractedText: null } : undefined;
+
 	try {
 		const { item, duplicate } = await createItem(env, caller!.id, {
-			original, thumbnail, sha256, width: Number(width), height: Number(height), source,
+			original, thumbnail, sha256, width: Number(width), height: Number(height), source, initial,
 			shared: authMode(env) === 'public'
 		});
 		// Duplicates too, so re-adding an image from a collection puts it there.

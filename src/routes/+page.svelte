@@ -30,6 +30,8 @@
 	let pasteKey = $state('Ctrl+V'), dropActive = $state(false);
 	let staged: { id: string; file: File; hash: string; preview: string; failed: boolean }[] = $state([]), stageNote = $state('');
 	let uploading = $state(0), retryEntries: typeof staged = $state([]);
+	// Optional description and tags for every image in one Add; kept for a retry of the failed ones.
+	let addMeta = $state({ description: '', tags: '' }), retryMeta = { description: '', tags: '' };
 	const view = $derived(viewFromUrl(page.url));
 	const selectedScope = $derived(view.scope), selectedCollection = $derived(view.collection);
 	let query = $state(''), sort = $state<'new' | 'old'>('new');
@@ -252,7 +254,8 @@
 	// Uploads run in the background, 3 at a time, so the dialog closes at once and a toast tracks them.
 	// Failed images are kept for the toast's Retry, which reopens the Add dialog with them.
 	async function uploadStaged() {
-		const collection = addTarget(), queue = staged;
+		const collection = addTarget(), queue = staged, meta = { ...addMeta };
+		const description = meta.description.trim(), tags = [...new Set(meta.tags.split(',').map((tag) => tag.trim()).filter(Boolean))];
 		staged = []; formDialog.close();
 		for (const entry of retryEntries) URL.revokeObjectURL(entry.preview);
 		retryEntries = [];
@@ -263,7 +266,7 @@
 		progress();
 		await eachLimit(queue, 3, async (entry) => {
 			try {
-				const response = await uploadFile(entry.file, { collection, sha256: entry.hash });
+				const response = await uploadFile(entry.file, { collection, sha256: entry.hash, description, tags });
 				if (!response.ok) throw new Error();
 				if ((await response.json()).duplicate) duplicates++; else added++;
 				URL.revokeObjectURL(entry.preview);
@@ -274,14 +277,14 @@
 		if (added || duplicates) await showAdded();
 		const summary = [added && (added === 1 ? 'Added.' : `Added ${added}.`), duplicates && `${duplicates} already in your library.`].filter(Boolean).join(' ');
 		if (!failed.length) { notify(summary); return; }
-		retryEntries = failed;
+		retryEntries = failed; retryMeta = meta;
 		notify(`${summary} Could not add ${failed.length === 1 ? '1 image' : `${failed.length} images`}.`.trim(), null, 10000);
 	}
 	function retryFailed() {
 		if (formDialog.open) return;
 		const entries = retryEntries;
 		retryEntries = []; message = '';
-		openForm('add'); staged = entries;
+		openForm('add'); staged = entries; addMeta = retryMeta;
 	}
 
 	// Files are staged; an image dragged from another page usually brings only its URL, which is loaded.
@@ -429,6 +432,7 @@
 
 	function openForm(kind: 'add' | 'collection' | 'rename') {
 		form = { kind, value: kind === 'rename' ? collectionName : '', error: '', progress: '' };
+		addMeta = { description: '', tags: '' };
 		formDialog.showModal();
 	}
 	async function submitForm(event: SubmitEvent) {
@@ -650,6 +654,13 @@
 					<p id="form-hint" class="hint">One link per line.</p>
 					<button class="button ghost" type="button" disabled={!form.value.trim() || Boolean(form.progress)} onclick={previewUrls}>Preview</button>
 				</div>
+				{#if staged.length}
+					<label class="field-label meta-label" for="add-description">Description <span class="hint">(optional)</span></label>
+					<textarea id="add-description" class="input" rows="2" maxlength="2000" bind:value={addMeta.description}></textarea>
+					<label class="field-label" for="add-tags">Tags <span class="hint">(optional)</span></label>
+					<input id="add-tags" class="input" placeholder="cat, monday" aria-describedby="add-tags-hint" bind:value={addMeta.tags} />
+					<p id="add-tags-hint" class="hint">Separate with commas. Applies to every image in this add.</p>
+				{/if}
 			{:else}
 				<label class="field-label" for="form-value">Collection name</label>
 				<input id="form-value" class="input" maxlength="80" bind:value={form.value} required />

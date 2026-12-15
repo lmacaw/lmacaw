@@ -229,7 +229,7 @@ textarea.input { resize: vertical; }
 .dropzone { display: grid; justify-items: center; gap: 6px; width: 100%; margin-top: 14px; padding: 26px 16px; border: 1.5px dashed var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-weight: 520; transition: border-color .12s, background-color .12s; }
 .dropzone:hover, .dropzone.active { border-color: var(--muted); background: var(--hover); }
 .dropzone .hint { font-weight: 400; }
-.url-label { margin-top: 14px; }
+.url-label, .meta-label { margin-top: 14px; }
 .stage-note { margin-top: 6px; }
 .url-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .staged { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; max-height: 220px; margin: 10px 0 0; padding: 0; overflow-y: auto; list-style: none; }

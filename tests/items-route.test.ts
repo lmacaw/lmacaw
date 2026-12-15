@@ -145,3 +145,21 @@ test('returns 400 without writing media when Openverse fails', async () => {
 		vi.unstubAllGlobals();
 	}
 });
+
+test('stores an optional description and tags typed before saving, validated like an item patch', async () => {
+	const owner = await user();
+	const form = uploadForm();
+	form.set('description', 'Thứ hai');
+	form.append('tags', 'mèo');
+	form.append('tags', 'đồ ăn');
+	const response = await POST(await uploadEvent(owner, form));
+	expect(response.status).toBe(201);
+	const { item } = await response.json();
+	expect(item).toMatchObject({ description: 'Thứ hai', tags: ['mèo', 'đồ ăn'] });
+	const found = await (await GET(listEvent(owner, `?${new URLSearchParams({ q: '#do_an thu' })}`))).json();
+	expect(found.items.map((entry: { id: string }) => entry.id)).toEqual([item.id]);
+
+	const invalid = uploadForm();
+	invalid.append('tags', ' ');
+	expect((await POST(await uploadEvent(owner, invalid))).status).toBe(400);
+});

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import Gallery from '$lib/components/Gallery.svelte';
@@ -11,7 +11,8 @@
 	import type { Collection, Discovery, Item, Scope } from '$lib/types';
 	import { eachLimit, fetchAndUpload, uploadFile } from '$lib/upload';
 	import { sha256Of } from '$lib/thumbnail';
-	import { viewFromUrl, viewHref } from '$lib/view';
+	import { hasOperator, viewFromUrl, viewHref, withOperator } from '$lib/view';
+	import { tileSrc } from '$lib/media';
 	import { appendPage, leavesView, updateLocal } from '$lib/paging';
 	import type { Attachment } from 'svelte/attachments';
 
@@ -29,10 +30,15 @@
 	let pasteKey = $state('Ctrl+V'), dropActive = $state(false);
 	let staged: { id: string; file: File; hash: string; preview: string; failed: boolean }[] = $state([]), stageNote = $state('');
 	let uploading = $state(0), retryEntries: typeof staged = $state([]);
+	// Optional description and tags for every image in one Add; kept for a retry of the failed ones.
+	let addMeta = $state({ description: '', tags: '' }), retryMeta = { description: '', tags: '' };
 	const view = $derived(viewFromUrl(page.url));
 	const selectedScope = $derived(view.scope), selectedCollection = $derived(view.collection);
-	let query = $state('');
+	let query = $state(''), sort = $state<'new' | 'old'>('new');
 	let searchFocused = $state(false);
+	let motd = $state<Item | null>(null);
+	// Shown on the home view only, above the grid, while nothing is searched.
+	const showMotd = $derived(motd !== null && view.scope === 'library' && !query.trim());
 	let searchInput: HTMLInputElement | undefined = $state();
 	function closeSearch() { query = ''; queueSearch(); searchInput?.blur(); }
 	// Mobile header hides while scrolling down and returns on any scroll up (CSS applies it under 720px only).
@@ -45,6 +51,8 @@
 		lastScrollY = y;
 	}
 	const scope = $derived<Scope>(publicLibrary ? 'shared' : selectedScope);
+	// Favorites are the caller's own, so anonymous visitors get no chip and no is:fav hint.
+	const canFavorite = $derived(Boolean(user) && !publicLibrary && scope !== 'favorites');
 	let theme = $state<'system' | 'light' | 'dark'>('system'), menuOpen = $state(false), dragging = $state(false);
 	let items: Item[] = $state([]), loaded = $state(false), loadFailed = $state(false), hasMore = $state(false), loadingMore = $state(false), moreFailed = $state(false), nextCursor: string | null = null, semanticAvailable = $state(false);
 	let discoveries: Discovery[] = $state([]), discovering = $state(false);
@@ -75,6 +83,8 @@
 		loadingMore = more; moreFailed = false;
 		const params = new URLSearchParams({ scope: scope === 'collection' ? 'library' : scope, q: query });
 		if (scope === 'collection') params.set('collection', selectedCollection);
+		if (sort === 'old') params.set('sort', 'old');
+		if (!more) syncUrl();
 		if (more) params.set('cursor', nextCursor!);
 		try {
 			const response = await fetch(`/api/v1/items?${params}`);
@@ -105,6 +115,19 @@
 		else if (more) { moreFailed = true; notify('Could not load more memes.'); }
 		else notify('Could not load memes.');
 	}
+	// ?q and ?sort mirror the search box and sort chips, so a filtered view can be reloaded and shared.
+	function syncUrl() {
+		const url = new URL(page.url);
+		for (const [key, value] of [['q', query.trim()], ['sort', sort === 'old' ? 'old' : '']]) {
+			if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
+		}
+		if (url.href !== page.url.href) replaceState(url, page.state);
+	}
+	// A chip edits the query (or the sort) and searches at once.
+	function applyFilter(nextQuery: string, nextSort = sort) {
+		if (searchTimer) clearTimeout(searchTimer);
+		query = nextQuery; sort = nextSort; void refresh();
+	}
 	function queueSearch() {
 		if (searchTimer) clearTimeout(searchTimer);
 		if (scope !== 'discover') { requestNumber++; searchTimer = setTimeout(() => void refresh(), 300); }
@@ -119,7 +142,8 @@
 		menuOpen = false; void tick().then(() => menuButton?.focus());
 	}
 	function resetView() {
-		query = ''; discoveries = []; items = []; loaded = false; loadFailed = false; void refresh();
+		query = page.url.searchParams.get('q') ?? ''; sort = page.url.searchParams.get('sort') === 'old' ? 'old' : 'new';
+		discoveries = []; items = []; loaded = false; loadFailed = false; void refresh();
 	}
 	// A new view in the URL (a click, Back, or a link to "/") starts fresh; picking the current one again resets it.
 	$effect(() => {
@@ -129,8 +153,10 @@
 	function select(next: Scope, collection = '') {
 		closeMenu();
 		const href = viewHref(next, collection);
+		// The same view with a search or sort in the URL is a new URL but no new view, so reset it after the move.
+		const same = next === view.scope && collection === view.collection;
 		if (href === page.url.pathname + page.url.search) resetView();
-		else void goto(href, { keepFocus: true, noScroll: true });
+		else void goto(href, { keepFocus: true, noScroll: true }).then(() => { if (same) resetView(); });
 	}
 
 	async function signIn(event: SubmitEvent) {
@@ -228,7 +254,8 @@
 	// Uploads run in the background, 3 at a time, so the dialog closes at once and a toast tracks them.
 	// Failed images are kept for the toast's Retry, which reopens the Add dialog with them.
 	async function uploadStaged() {
-		const collection = addTarget(), queue = staged;
+		const collection = addTarget(), queue = staged, meta = { ...addMeta };
+		const description = meta.description.trim(), tags = [...new Set(meta.tags.split(',').map((tag) => tag.trim()).filter(Boolean))];
 		staged = []; formDialog.close();
 		for (const entry of retryEntries) URL.revokeObjectURL(entry.preview);
 		retryEntries = [];
@@ -239,7 +266,7 @@
 		progress();
 		await eachLimit(queue, 3, async (entry) => {
 			try {
-				const response = await uploadFile(entry.file, { collection, sha256: entry.hash });
+				const response = await uploadFile(entry.file, { collection, sha256: entry.hash, description, tags });
 				if (!response.ok) throw new Error();
 				if ((await response.json()).duplicate) duplicates++; else added++;
 				URL.revokeObjectURL(entry.preview);
@@ -250,14 +277,14 @@
 		if (added || duplicates) await showAdded();
 		const summary = [added && (added === 1 ? 'Added.' : `Added ${added}.`), duplicates && `${duplicates} already in your library.`].filter(Boolean).join(' ');
 		if (!failed.length) { notify(summary); return; }
-		retryEntries = failed;
+		retryEntries = failed; retryMeta = meta;
 		notify(`${summary} Could not add ${failed.length === 1 ? '1 image' : `${failed.length} images`}.`.trim(), null, 10000);
 	}
 	function retryFailed() {
 		if (formDialog.open) return;
 		const entries = retryEntries;
 		retryEntries = []; message = '';
-		openForm('add'); staged = entries;
+		openForm('add'); staged = entries; addMeta = retryMeta;
 	}
 
 	// Files are staged; an image dragged from another page usually brings only its URL, which is loaded.
@@ -272,10 +299,12 @@
 		void previewUrls();
 	}
 
-	async function openItem(item: Item) {
-		current = item; itemCollections = [];
+	// The meme of the day can be anyone's shared item: only public-mode maintainers, who manage them all, may edit it.
+	let currentReadonly = $state(false);
+	async function openItem(item: Item, readonly = scope === 'shared') {
+		current = item; itemCollections = []; currentReadonly = readonly;
 		if (canShareGif && item.content_type === 'image/gif') void prefetchGif(item.id);
-		if (scope === 'shared') return;
+		if (readonly) return;
 		const response = await fetch(`/api/v1/collections?${new URLSearchParams({ item: item.id })}`);
 		if (response.ok && current?.id === item.id) itemCollections = (await response.json()).collections;
 	}
@@ -403,6 +432,7 @@
 
 	function openForm(kind: 'add' | 'collection' | 'rename') {
 		form = { kind, value: kind === 'rename' ? collectionName : '', error: '', progress: '' };
+		addMeta = { description: '', tags: '' };
 		formDialog.showModal();
 	}
 	async function submitForm(event: SubmitEvent) {
@@ -444,6 +474,7 @@
 		// app.html already applied the saved theme; sync the toggle with it.
 		const saved = document.documentElement.dataset.theme;
 		if (saved === 'light' || saved === 'dark') theme = saved;
+		if (showLibrary) void fetch('/api/v1/motd').then((response) => (response.ok ? response.json() : null)).then((body) => { motd = body?.item ?? null; }, () => {});
 		if (!showLibrary || publicLibrary) return;
 		void refreshCollections();
 		const paste = (event: ClipboardEvent) => {
@@ -512,8 +543,9 @@
 				{/if}
 				<div class="search">
 					<label class="search-icon" for="search"><Icon name="search" size={15} /><span class="sr-only">Search</span></label>
-					<input id="search" type="search" bind:this={searchInput} onfocus={() => (searchFocused = true)} onblur={() => (searchFocused = false)} placeholder={scope === 'discover' ? 'Search Openverse' : 'Search'} bind:value={query} oninput={queueSearch} onkeydown={(event) => { if (event.key === 'Enter' && scope === 'discover') void discover(); }} />
+					<input id="search" type="search" aria-describedby={scope === 'discover' ? undefined : 'search-syntax'} bind:this={searchInput} onfocus={() => (searchFocused = true)} onblur={() => (searchFocused = false)} placeholder={scope === 'discover' ? 'Search Openverse' : 'Search'} bind:value={query} oninput={queueSearch} onkeydown={(event) => { if (event.key === 'Enter' && scope === 'discover') void discover(); }} />
 					<button class="icon-button search-close" aria-label="Close search" onpointerdown={(event) => event.preventDefault()} onclick={closeSearch}><Icon name="x" size={16} /></button>
+					{#if scope !== 'discover'}<p id="search-syntax" class="search-syntax" class:sr-only={!searchFocused || Boolean(query)}>Filter with <code>#tag</code> <code>@creator</code> <code>type:gif</code>{#if canFavorite} <code>is:fav</code>{/if}</p>{/if}
 				</div>
 				{#if !publicLibrary}
 					<button class="button primary add-button" disabled={!ready} onclick={() => openForm('add')}><Icon name="plus" size={15} /><span class="add-label">Add</span></button>
@@ -524,6 +556,30 @@
 				{/if}
 			</header>
 
+			{#if scope !== 'discover'}
+				{@const typed = query.split(/\s+/).some((word) => word.toLowerCase().startsWith('type:'))}
+				<div class="filters" role="group" aria-label="Filters">
+					<button class="chip" aria-pressed={!typed} onclick={() => applyFilter(withOperator(query, 'type:', null))}>All</button>
+					{#each [['type:gif', 'GIF'], ['type:image', 'Image']] as [token, label] (token)}
+						<button class="chip" aria-pressed={hasOperator(query, token)} onclick={() => applyFilter(withOperator(query, 'type:', hasOperator(query, token) ? null : token))}>{label}</button>
+					{/each}
+					{#if canFavorite}
+						<button class="chip" aria-pressed={hasOperator(query, 'is:fav')} onclick={() => applyFilter(withOperator(query, 'is:fav', hasOperator(query, 'is:fav') ? null : 'is:fav'))}>Favorites</button>
+					{/if}
+					<span class="filters-gap" aria-hidden="true"></span>
+					<button class="chip" aria-pressed={sort === 'new'} onclick={() => applyFilter(query, 'new')}>Newest</button>
+					<button class="chip" aria-pressed={sort === 'old'} onclick={() => applyFilter(query, 'old')}>Oldest</button>
+				</div>
+			{/if}
+			{#if showMotd && motd}
+				{@const label = motd.description || motd.ai_description || 'Meme'}
+				<section class="motd" aria-labelledby="motd-caption">
+					<button class="motd-card" onclick={() => openItem(motd!, !(publicMode && data.isAdmin))} aria-label={`Open meme of the day: ${label}`}>
+						<span class="motd-tile"><img src={tileSrc(motd)} alt="" decoding="async" onload={(event) => event.currentTarget.classList.add('ready')} /></span>
+						<span class="motd-text"><span id="motd-caption" class="motd-caption">Meme of the day</span><span class="motd-label">{label}</span></span>
+					</button>
+				</section>
+			{/if}
 			{#if query && scope !== 'discover' && loaded && !semanticAvailable}<p class="subtle-bar">Keyword results only. Semantic search is unavailable.</p>{/if}
 
 			{#if scope === 'discover'}
@@ -562,7 +618,7 @@
 	</div>
 
 	<DetailDialog
-		item={current} {canCopy} {canShareGif} {publicLibrary} {publicMode} readonly={scope === 'shared'} collections={itemCollections} message={current ? message : ''} aiEnabled={data.aiEnabled}
+		item={current} {canCopy} {canShareGif} {publicLibrary} {publicMode} readonly={currentReadonly} collections={itemCollections} message={current ? message : ''} aiEnabled={data.aiEnabled}
 		onclose={() => (current = null)} oncopy={copyImage} onupdate={updateItem} ondelete={removeItem}
 		onsave={saveShared} onretry={retryAi} ontogglecollection={toggleCollection}
 	/>
@@ -598,6 +654,13 @@
 					<p id="form-hint" class="hint">One link per line.</p>
 					<button class="button ghost" type="button" disabled={!form.value.trim() || Boolean(form.progress)} onclick={previewUrls}>Preview</button>
 				</div>
+				{#if staged.length}
+					<label class="field-label meta-label" for="add-description">Description <span class="hint">(optional)</span></label>
+					<textarea id="add-description" class="input" rows="2" maxlength="2000" bind:value={addMeta.description}></textarea>
+					<label class="field-label" for="add-tags">Tags <span class="hint">(optional)</span></label>
+					<input id="add-tags" class="input" placeholder="cat, monday" aria-describedby="add-tags-hint" bind:value={addMeta.tags} />
+					<p id="add-tags-hint" class="hint">Separate with commas. Applies to every image in this add.</p>
+				{/if}
 			{:else}
 				<label class="field-label" for="form-value">Collection name</label>
 				<input id="form-value" class="input" maxlength="80" bind:value={form.value} required />

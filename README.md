@@ -8,6 +8,14 @@ The public instance is [lmacaw.meme](https://lmacaw.meme): a read-only meme libr
 search, copy, and download without an account. The maintainers manage content on
 `admin.lmacaw.meme`, which Cloudflare Access protects.
 
+## Search
+
+The search box takes free text plus operators, which the filter chips also add and remove:
+`#tag` (a whole tag, any case or accents; `_` for a space, as in `#đồ_ăn`), `@creator` (the source
+creator), `type:gif|image|video|audio`, and `is:fav` (your favorites; ignored when signed out).
+`?q=` and `?sort=new|old` keep a filtered view in the URL. `GET /api/v1/motd` returns the shared meme
+of the day.
+
 ## Auth modes
 
 `AUTH_MODE` picks the model:

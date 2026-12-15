@@ -14,3 +14,16 @@ export function viewHref(scope: Scope, collection = ''): string {
 	if (scope === 'collection') return `/?${new URLSearchParams({ collection })}`;
 	return scope === 'library' ? '/' : `/?${new URLSearchParams({ view: scope })}`;
 }
+
+// The filter chips edit the search query itself (see parseQuery on the server), so the URL's ?q says it all.
+const words = (query: string) => query.split(/\s+/).filter(Boolean);
+
+/** Whether the query holds the operator `token` (case-insensitive), e.g. `type:gif`. */
+export function hasOperator(query: string, token: string): boolean {
+	return words(query).some((word) => word.toLowerCase() === token);
+}
+
+/** The query without any word starting with `prefix` (e.g. `type:`), plus `token` at the end when given. */
+export function withOperator(query: string, prefix: string, token: string | null): string {
+	return [...words(query).filter((word) => !word.toLowerCase().startsWith(prefix)), ...(token ? [token] : [])].join(' ');
+}

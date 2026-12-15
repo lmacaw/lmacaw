@@ -70,7 +70,8 @@
 
 	function keydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement | null;
-		if (event.metaKey || event.ctrlKey || event.altKey || target?.closest('input, textarea, select, dialog')) return;
+		// Held keys never repeat an action, and nothing fires while typing, in a form or dialog, or behind the open menu.
+		if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || target?.closest('input, textarea, select, dialog, form, [inert], .sidebar.open')) return;
 		if (event.key === 'j') move(1);
 		else if (event.key === 'k') move(-1);
 		else if (event.key === 'd' && selected) void resolve('dismiss');
@@ -123,7 +124,7 @@
 							{#each hideReasons as reason (reason)}<option>{reason}</option>{/each}
 						</select>
 						{#if hideReason === 'Other'}
-							<input class="input" maxlength="200" placeholder="Reason shown to the owner" aria-label="Reason" bind:value={hideNote} required />
+							<input class="input" maxlength="200" placeholder="Reason, kept in the activity log" aria-label="Reason" bind:value={hideNote} required />
 						{/if}
 						<div class="form-actions">
 							<button type="button" class="button ghost" onclick={() => (hiding = false)}>Cancel</button>

@@ -1,5 +1,8 @@
 -- Visitor reports and the moderation log (spec 2026-12-09). 0006 (AI), 0007 (search) and 0008 (media) belong to other branches.
 
+-- Set when a moderator hides an item; only a moderator can share it again.
+ALTER TABLE items ADD COLUMN hidden_at INTEGER;
+
 -- One row per item and reason, and nothing about the visitor who reported it.
 CREATE TABLE reports (
     item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,

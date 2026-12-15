@@ -1,5 +1,6 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
 import { many, now, one } from './db';
+import { cleanMediaKey } from './library';
 import type { Env } from './env';
 import { mediaSigner } from './media-url';
 import { indexItem } from './search';
@@ -132,9 +133,9 @@ export async function hideItem(env: Env, actorId: string, itemId: string, note: 
 	const timestamp = now();
 	const [updated] = await db.batch([
 		db.prepare(`
-			UPDATE items SET storage_key = ?, thumbnail_key = ?, shared = 0
+			UPDATE items SET storage_key = ?, thumbnail_key = ?, shared = 0, hidden_at = ?
 			WHERE id = ? AND shared = 1 AND storage_key = ? RETURNING id
-		`).bind(key, thumbnailKey, itemId, row.storage_key),
+		`).bind(key, thumbnailKey, timestamp, itemId, row.storage_key),
 		...[row.storage_key, row.thumbnail_key].filter((value) => value !== null).map((old) => db.prepare(`
 			INSERT INTO media_deletions (storage_key, created_at) SELECT ?, ? WHERE ${won}
 			ON CONFLICT(storage_key) DO NOTHING
@@ -148,7 +149,11 @@ export async function hideItem(env: Env, actorId: string, itemId: string, note: 
 		}),
 		...indexItem(db, itemId)
 	]);
-	if (updated.results.length) return 'hidden';
+	if (updated.results.length) {
+		// The item no longer references the old keys: delete now, so cached links die at once. The queue rows are the retry.
+		await Promise.all([row.storage_key, row.thumbnail_key].filter((old) => old !== null).map((old) => cleanMediaKey(db, env.MEDIA, old)));
+		return 'hidden';
+	}
 	await queue(fresh);
 	return await one(db, 'SELECT 1 AS x FROM items WHERE id = ?', itemId) ? 'conflict' : 'missing';
 }

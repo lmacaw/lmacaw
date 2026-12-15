@@ -1,11 +1,12 @@
 import { env } from 'cloudflare:test';
 import { expect, test } from 'vitest';
 import type { User } from '$lib/server/auth';
-import { cleanupDeletedMedia } from '$lib/server/library';
+import { cleanupDeletedMedia, updateItem } from '$lib/server/library';
 import { GET as media } from '../src/routes/api/v1/items/[id]/media/+server';
 import { GET as listReports, POST as report } from '../src/routes/api/v1/reports/+server';
 import { POST as resolve } from '../src/routes/api/v1/reports/[id]/resolve/+server';
-import { createTestItem, publicEventFor, unsignedEnv, user } from './fixtures';
+import { createTestItem, eventFor, publicEventFor, unsignedEnv, user } from './fixtures';
+import { PATCH as patch } from '../src/routes/api/v1/items/[id]/+server';
 
 type ReportRow = { item_id: string; reason: string; count: number; first_at: number; last_at: number; resolved_at: number | null; resolved_by: string | null; resolution: string | null };
 
@@ -20,7 +21,7 @@ const resolveAs = (actor: User | null, itemId: string, body: unknown) =>
 const rows = async (itemId: string) =>
 	(await env.DB.prepare('SELECT * FROM reports WHERE item_id = ? ORDER BY reason').bind(itemId).all<ReportRow>()).results;
 const itemRow = (id: string) => env.DB.prepare('SELECT * FROM items WHERE id = ?').bind(id)
-	.first<{ storage_key: string; thumbnail_key: string; shared: number }>();
+	.first<{ storage_key: string; thumbnail_key: string; shared: number; hidden_at: number | null }>();
 const getMedia = (id: string) => media(publicEventFor('/api/v1/items/[id]/media', `/api/v1/items/${id}/media`, null, undefined, id));
 const queued = async (key: string) => Boolean(await env.DB.prepare('SELECT 1 FROM media_deletions WHERE storage_key = ?').bind(key).first());
 
@@ -106,8 +107,6 @@ test('hide rotates keys, hides the item and resolves its reports', async () => {
 	expect(after.shared).toBe(0);
 	expect(after.storage_key).not.toBe(before.storage_key);
 	expect(after.thumbnail_key).not.toBe(before.thumbnail_key);
-	expect(await queued(before.storage_key)).toBe(true);
-	expect(await queued(before.thumbnail_key)).toBe(true);
 	expect((await rows(item.id))[0]).toMatchObject({ resolution: 'hidden', resolved_by: actor.id });
 	expect((await getMedia(item.id)).status).toBe(404);
 
@@ -145,4 +144,36 @@ test('dismiss resolves the reports and leaves the item public', async () => {
 	expect((await resolveAs(null, item.id, { action: 'dismiss' })).status).toBe(403);
 	const audit = await env.DB.prepare('SELECT action FROM audit_log WHERE item_id = ?').bind(item.id).all();
 	expect(audit.results).toEqual([{ action: 'report_dismiss' }]);
+});
+
+test('hide deletes the old media at once, without waiting for the cron', async () => {
+	const { item } = await publicItem();
+	const before = (await itemRow(item.id))!;
+	expect((await resolveAs(await moderator(), item.id, { action: 'hide', note: 'Spam' })).status).toBe(204);
+	expect(await env.MEDIA.head(before.storage_key)).toBeNull();
+	expect(await env.MEDIA.head(before.thumbnail_key)).toBeNull();
+	expect(await queued(before.storage_key)).toBe(false);
+});
+
+test('a hidden meme can be shared again only by a moderator', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner, { shared: true });
+	expect((await resolveAs(await moderator(), item.id, { action: 'hide', note: 'Offensive' })).status).toBe(204);
+	await expect(updateItem(unsignedEnv, owner.id, item.id, { shared: true }, { mayUnhide: false })).rejects.toThrow('Hidden by a moderator');
+	expect((await itemRow(item.id))!.shared).toBe(0);
+	await updateItem(unsignedEnv, owner.id, item.id, { description: 'still editable' }, { mayUnhide: false });
+
+	await updateItem(unsignedEnv, null, item.id, { shared: true });
+	expect(await itemRow(item.id)).toMatchObject({ shared: 1, hidden_at: null });
+});
+
+test('a member who re-shares a meme a moderator hid gets 409', async () => {
+	const owner = await user();
+	const { item } = await createTestItem(owner, { shared: true });
+	await resolveAs(await moderator(), item.id, { action: 'hide', note: 'Offensive' });
+	const response = await patch(eventFor('/api/v1/items/[id]', `/api/v1/items/${item.id}`, owner, {
+		method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ shared: true })
+	}, item.id));
+	expect(response.status).toBe(409);
+	expect((await itemRow(item.id))!.shared).toBe(0);
 });

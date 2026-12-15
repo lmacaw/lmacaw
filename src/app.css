@@ -348,7 +348,7 @@ dialog::backdrop { background: var(--scrim); }
 @media (max-width: 720px) {
 	.queue { display: block; height: auto; }
 	.queue-list { border-right: 0; }
-	.queue-preview { position: fixed; inset: 0; z-index: 40; visibility: hidden; background: var(--bg); }
+	.queue-preview { position: fixed; inset: 0; z-index: 40; visibility: hidden; overflow-y: auto; background: var(--bg); }
 	.queue.opened .queue-preview { visibility: visible; }
 	.queue-back { display: inline-grid; }
 	.queue-preview-bar .hint { display: none; }

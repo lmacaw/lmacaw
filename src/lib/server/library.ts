@@ -1,5 +1,7 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import type { Item, SourceMetadata as ClientSourceMetadata } from '$lib/types';
+import { semanticIds } from './ai/semantic';
+import { removeVector, syncVectorShared, type VectorFilter } from './ai/vectors';
 import { roleRank, type User } from './auth';
 import { many, now, one, run } from './db';
 import type { Env } from './env';
@@ -149,7 +151,7 @@ const typeFilters: Record<MediaType, [string, string[]]> = {
 };
 
 export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null, sort = 'new' }: ListOptions):
-	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null }> {
+	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null; semanticAvailable: boolean }> {
 	const filters: string[] = [];
 	const params: (string | number | null)[] = [];
 	const owner = user === null ? undefined : libraryOwner(env, user);
@@ -191,6 +193,8 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 		}
 	}
 
+	// Scope and operator filters only (no free text, no cursor): semantic hits are loaded through these too.
+	const scoped = { filters: [...filters], params: [...params] };
 	const queryMatch = ftsQuery(text);
 	const searchJoin = queryMatch ? 'JOIN item_search ON item_search.item_id = i.id' : '';
 	if (queryMatch) {
@@ -209,11 +213,18 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 		${itemWithAnalysis} ${searchJoin}
 		WHERE ${filters.join(' AND ') || '1 = 1'} ORDER BY i.created_at ${direction}, i.id ${direction} LIMIT ? OFFSET ?
 	`, ...params, pageSize + 1, cursor ? 0 : (page - 1) * pageSize);
-	const pageRows = rows.slice(0, pageSize);
+	const keywordRows = rows.slice(0, pageSize);
 	const hasMore = rows.length > pageSize;
-	const last = pageRows.at(-1);
+	const last = keywordRows.at(-1);
+	const semantic = page === 1 && !cursor
+		? await semanticRows(env, user === null || scope === 'shared' ? { shared: true } : owner ? { ownerId: owner } : null, text, queryMatch, scoped)
+		: null;
+	const pageRows = semantic ? [...keywordRows, ...semantic] : keywordRows;
 	const items = await withThumbnails(env, owner, pageRows);
-	return { items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null };
+	return {
+		items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
+		semanticAvailable: semantic !== null
+	};
 }
 
 // The query that read `rows` proved each item visible to this caller, so tiles load straight from R2 without a Worker hop per thumbnail.
@@ -226,6 +237,30 @@ async function withThumbnails(env: Env, owner: string | null | undefined, rows: 
 			? await (row.thumbnail_key ? sign(row.thumbnail_key) : sign(row.storage_key, row.content_type))
 			: `/api/v1/items/${row.id}/media?size=thumbnail`
 	})));
+}
+
+/**
+ * Hybrid search, page 1 only: vector matches that the keyword query does not match (so no page repeats
+ * them), loaded through the listing's own scope filters, in vector order. Null when semantic search is unavailable.
+ */
+async function semanticRows(
+	env: Env, filter: VectorFilter, query: string, queryMatch: string | null, scope: { filters: string[]; params: (string | number | null)[] }
+) {
+	const ids = await semanticIds(env, filter, query);
+	if (ids === null) return null;
+	if (!ids.length) return [];
+	try {
+		const notKeyword = queryMatch ? ' AND i.id NOT IN (SELECT item_id FROM item_search WHERE item_search MATCH ?)' : '';
+		const rows = await many<ItemWithAnalysis & { created_at: number }>(env.DB, `
+			${itemWithAnalysis} WHERE i.id IN (SELECT value FROM json_each(?))${notKeyword}
+			${scope.filters.map((filter) => ` AND ${filter}`).join('')}
+		`, JSON.stringify(ids), ...(queryMatch ? [queryMatch] : []), ...scope.params);
+		const rank = new Map(ids.map((id, index) => [id, index]));
+		return rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+	} catch (error) {
+		console.error('Semantic results not loaded:', error instanceof Error ? error.message : error);
+		return null;
+	}
 }
 
 /**
@@ -458,7 +493,7 @@ export async function updateItem(env: Env, ownerId: string | null, id: string, p
 	if (textChanged || shared !== undefined) statements.push(...indexItem(db, id, ownerId ?? undefined));
 	const [updated] = await db.batch(statements);
 	if (!updated.results.length) throw new Error('Item not found');
-	// Milestone C synchronizes Vectorize when shared changes.
+	if (shared !== undefined) await syncVectorShared(env, id, shared);
 }
 
 export async function saveSharedCopy(env: Env, userId: string, itemId: string): Promise<CreateResult> {
@@ -527,7 +562,8 @@ export async function deleteItem(env: Env, ownerId: string | null, id: string): 
 	if (!row) throw new Error('Item not found');
 	await Promise.all([
 		cleanMediaKey(db, env.MEDIA, row.storage_key),
-		row.thumbnail_key && cleanMediaKey(db, env.MEDIA, row.thumbnail_key)
+		row.thumbnail_key && cleanMediaKey(db, env.MEDIA, row.thumbnail_key),
+		removeVector(env, id)
 	]);
 }
 

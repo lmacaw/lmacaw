@@ -30,6 +30,7 @@
     "R2_BUCKET": "lmacaw-media",
     "ACCESS_TEAM_DOMAIN": "lmacaw.cloudflareaccess.com",
     "ACCESS_AUD": "2e55598c5cf931b08ed1cabfe17f178e14c530d23ac7a9dfaab25307ac1b2b45",
-    "MAIL_FROM": "Lmacaw <hello@lmacaw.meme>"
+    "MAIL_FROM": "Lmacaw <hello@lmacaw.meme>",
+    "AI_MODE": "off"
   }
 }

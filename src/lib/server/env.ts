@@ -1,9 +1,9 @@
-import type { Ai, D1Database, R2Bucket, VectorizeIndex } from '@cloudflare/workers-types';
+import type { Ai, D1Database, R2Bucket, Vectorize } from '@cloudflare/workers-types';
 export type Env = {
 	DB: D1Database;
 	MEDIA: R2Bucket;
 	AI: Ai;
-	VECTORIZE: VectorizeIndex;
+	VECTORIZE: Vectorize;
 	ORIGIN: string;
 	ADMIN_EMAIL?: string;
 	MAIL_FROM?: string;

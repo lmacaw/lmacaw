@@ -1,4 +1,5 @@
 import type { D1Database, D1PreparedStatement } from '@cloudflare/workers-types';
+import { syncVectorShared } from './ai/vectors';
 import { many, now, one } from './db';
 import { cleanMediaKey } from './library';
 import type { Env } from './env';
@@ -152,6 +153,8 @@ export async function hideItem(env: Env, actorId: string, itemId: string, note: 
 	if (updated.results.length) {
 		// The item no longer references the old keys: delete now, so cached links die at once. The queue rows are the retry.
 		await Promise.all([row.storage_key, row.thumbnail_key].filter((old) => old !== null).map((old) => cleanMediaKey(db, env.MEDIA, old)));
+		// D1 already keeps a hidden item out of every listing; this keeps the vector's metadata in step.
+		await syncVectorShared(env, itemId, false);
 		return 'hidden';
 	}
 	await queue(fresh);

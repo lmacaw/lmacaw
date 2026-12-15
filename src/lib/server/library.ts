@@ -1,11 +1,13 @@
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import type { Item, SourceMetadata as ClientSourceMetadata } from '$lib/types';
+import { semanticIds } from './ai/semantic';
+import { removeVector, syncVectorShared, type VectorFilter } from './ai/vectors';
 import { roleRank, type User } from './auth';
 import { many, now, one, run } from './db';
 import type { Env } from './env';
 import { mediaSigner } from './media-url';
 import { isThumbnailType, sniffImageType } from './media-validation';
-import { ftsQuery, indexItem } from './search';
+import { facetQuery, ftsQuery, indexItem, parseQuery, type MediaType } from './search';
 import { copyObject, deleteObject, newKey, putObject } from './storage';
 
 export type SourceMetadata = ClientSourceMetadata & { title?: string };
@@ -61,7 +63,8 @@ type ItemPatch = Partial<Omit<InitialFields, 'extractedText'> & {
 	shared: boolean;
 	favorite: boolean;
 }>;
-type ListOptions = { scope?: string | null; collection?: string | null; query?: string; page?: number; cursor?: Cursor | null };
+export type Sort = 'new' | 'old';
+type ListOptions = { scope?: string | null; collection?: string | null; query?: string; page?: number; cursor?: Cursor | null; sort?: Sort };
 /** The (created_at, id) of the last item shown: the next page starts after it. */
 export type Cursor = { createdAt: number; id: string };
 
@@ -139,8 +142,16 @@ export function decodeCursor(value: string): Cursor | null {
 	return match ? { createdAt: Number(match[1]), id: match[2] } : null;
 }
 
-export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null }: ListOptions):
-	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null }> {
+// Each media type filter as SQL with its bound values; several types match any of them.
+const typeFilters: Record<MediaType, [string, string[]]> = {
+	gif: ['i.content_type = ?', ['image/gif']],
+	image: ['(i.content_type LIKE ? AND i.content_type <> ?)', ['image/%', 'image/gif']],
+	video: ['i.content_type LIKE ?', ['video/%']],
+	audio: ['i.content_type LIKE ?', ['audio/%']]
+};
+
+export async function listItems(env: Env, user: User | null, { scope, collection, query = '', page = 1, cursor = null, sort = 'new' }: ListOptions):
+	Promise<{ items: ItemDto[]; hasMore: boolean; nextCursor: string | null; semanticAvailable: boolean }> {
 	const filters: string[] = [];
 	const params: (string | number | null)[] = [];
 	const owner = user === null ? undefined : libraryOwner(env, user);
@@ -162,7 +173,29 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 		}
 	}
 
-	const queryMatch = ftsQuery(query);
+	const { text, tags, creators, types, favorite } = parseQuery(query);
+	// #tag and @creator match item_facets, which indexItem fills from the same fields as item_search.
+	const facets = facetQuery(tags.slice(0, 8), creators.slice(0, 8));
+	if (facets) {
+		filters.push('i.id IN (SELECT item_id FROM item_facets WHERE item_facets MATCH ?)');
+		params.push(facets);
+	}
+	if (types.length) {
+		filters.push(`(${types.map((type) => typeFilters[type][0]).join(' OR ')})`);
+		params.push(...types.flatMap((type) => typeFilters[type][1]));
+	}
+	// Favorites belong to the caller's own items, so an anonymous caller has none.
+	if (favorite && owner !== undefined) {
+		filters.push('i.favorite = 1');
+		if (owner && scope === 'shared') {
+			filters.push('i.owner_id = ?');
+			params.push(owner);
+		}
+	}
+
+	// Scope and operator filters only (no free text, no cursor): semantic hits are loaded through these too.
+	const scoped = { filters: [...filters], params: [...params] };
+	const queryMatch = ftsQuery(text);
 	const searchJoin = queryMatch ? 'JOIN item_search ON item_search.item_id = i.id' : '';
 	if (queryMatch) {
 		filters.push('item_search MATCH ?');
@@ -170,28 +203,78 @@ export async function listItems(env: Env, user: User | null, { scope, collection
 	}
 
 	if (cursor) {
-		// A row value seeks the (owner|shared, created_at DESC, id DESC) indexes straight to the cursor.
-		filters.push('(i.created_at, i.id) < (?, ?)');
+		// A row value seeks the (owner|shared, created_at DESC, id DESC) indexes straight to the cursor, in either direction.
+		filters.push(`(i.created_at, i.id) ${sort === 'old' ? '>' : '<'} (?, ?)`);
 		params.push(cursor.createdAt, cursor.id);
 	}
 
+	const direction = sort === 'old' ? 'ASC' : 'DESC';
 	const rows = await many<ItemWithAnalysis & { created_at: number }>(env.DB, `
 		${itemWithAnalysis} ${searchJoin}
-		WHERE ${filters.join(' AND ') || '1 = 1'} ORDER BY i.created_at DESC, i.id DESC LIMIT ? OFFSET ?
+		WHERE ${filters.join(' AND ') || '1 = 1'} ORDER BY i.created_at ${direction}, i.id ${direction} LIMIT ? OFFSET ?
 	`, ...params, pageSize + 1, cursor ? 0 : (page - 1) * pageSize);
-	const pageRows = rows.slice(0, pageSize);
+	const keywordRows = rows.slice(0, pageSize);
 	const hasMore = rows.length > pageSize;
-	const last = pageRows.at(-1);
-	// The query above proved each item visible to this caller, so tiles load straight from R2 without a Worker hop per thumbnail.
+	const last = keywordRows.at(-1);
+	const semantic = page === 1 && !cursor
+		? await semanticRows(env, user === null || scope === 'shared' ? { shared: true } : owner ? { ownerId: owner } : null, text, queryMatch, scoped)
+		: null;
+	const pageRows = semantic ? [...keywordRows, ...semantic] : keywordRows;
+	const items = await withThumbnails(env, owner, pageRows);
+	return {
+		items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
+		semanticAvailable: semantic !== null
+	};
+}
+
+// The query that read `rows` proved each item visible to this caller, so tiles load straight from R2 without a Worker hop per thumbnail.
+async function withThumbnails(env: Env, owner: string | null | undefined, rows: ItemWithAnalysis[]): Promise<ItemDto[]> {
 	const sign = mediaSigner(env);
-	const items = await Promise.all(pageRows.map(async (row) => ({
+	return Promise.all(rows.map(async (row) => ({
 		...mapDto(owner, row),
 		thumbnail_url: sign
 			// No thumbnail (an old copy): the media route serves the original, so sign that with its stored type.
 			? await (row.thumbnail_key ? sign(row.thumbnail_key) : sign(row.storage_key, row.content_type))
 			: `/api/v1/items/${row.id}/media?size=thumbnail`
 	})));
-	return { items, hasMore, nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null };
+}
+
+/**
+ * Hybrid search, page 1 only: vector matches that the keyword query does not match (so no page repeats
+ * them), loaded through the listing's own scope filters, in vector order. Null when semantic search is unavailable.
+ */
+async function semanticRows(
+	env: Env, filter: VectorFilter, query: string, queryMatch: string | null, scope: { filters: string[]; params: (string | number | null)[] }
+) {
+	const ids = await semanticIds(env, filter, query);
+	if (ids === null) return null;
+	if (!ids.length) return [];
+	try {
+		const notKeyword = queryMatch ? ' AND i.id NOT IN (SELECT item_id FROM item_search WHERE item_search MATCH ?)' : '';
+		const rows = await many<ItemWithAnalysis & { created_at: number }>(env.DB, `
+			${itemWithAnalysis} WHERE i.id IN (SELECT value FROM json_each(?))${notKeyword}
+			${scope.filters.map((filter) => ` AND ${filter}`).join('')}
+		`, JSON.stringify(ids), ...(queryMatch ? [queryMatch] : []), ...scope.params);
+		const rank = new Map(ids.map((id, index) => [id, index]));
+		return rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+	} catch (error) {
+		console.error('Semantic results not loaded:', error instanceof Error ? error.message : error);
+		return null;
+	}
+}
+
+/**
+ * One shared item per UTC day, the same for everyone and with no state: a multiplicative hash of the day
+ * number picks an offset into the shared items in creation order. Null when nothing is shared.
+ */
+export async function memeOfTheDay(env: Env, at = Date.now()): Promise<ItemDto | null> {
+	const count = (await one<{ count: number }>(env.DB, 'SELECT count(*) AS count FROM items WHERE shared = 1'))?.count ?? 0;
+	if (!count) return null;
+	const day = Math.floor(at / 86_400_000);
+	const row = await one<ItemWithAnalysis>(env.DB, `
+		${itemWithAnalysis} WHERE i.shared = 1 ORDER BY i.created_at, i.id LIMIT 1 OFFSET ?
+	`, (day * 2654435761) % count);
+	return row && (await withThumbnails(env, undefined, [row]))[0];
 }
 
 /** A Discord backup job for a new item, due at once (#52). */
@@ -415,7 +498,7 @@ export async function updateItem(env: Env, ownerId: string | null, id: string, p
 		const hidden = await one(db, 'SELECT 1 AS x FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id) AND hidden_at IS NOT NULL', id, ownerId);
 		throw new Error(hidden ? 'Hidden by a moderator' : 'Item not found');
 	}
-	// Milestone C synchronizes Vectorize when shared changes.
+	if (shared !== undefined) await syncVectorShared(env, id, shared);
 }
 
 export async function saveSharedCopy(env: Env, userId: string, itemId: string): Promise<CreateResult> {
@@ -465,7 +548,7 @@ export async function cleanupDeletedMedia(env: Env, limit = 50): Promise<void> {
 /** `ownerId` is from libraryOwner: null deletes the item whoever owns it. */
 export async function deleteItem(env: Env, ownerId: string | null, id: string): Promise<void> {
 	const db = env.DB;
-	const [, , deleted] = await db.batch<Pick<ItemRecord, 'storage_key' | 'thumbnail_key'>>([
+	const [, , , deleted] = await db.batch<Pick<ItemRecord, 'storage_key' | 'thumbnail_key'>>([
 		db.prepare(`
 			INSERT INTO media_deletions (storage_key, created_at)
 			SELECT storage_key, ? FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id)
@@ -475,6 +558,8 @@ export async function deleteItem(env: Env, ownerId: string | null, id: string): 
 		`).bind(now(), id, ownerId, now(), id, ownerId),
 		db.prepare('DELETE FROM item_search WHERE item_id IN (SELECT id FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id))')
 			.bind(id, ownerId),
+		db.prepare('DELETE FROM item_facets WHERE item_id IN (SELECT id FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id))')
+			.bind(id, ownerId),
 		db.prepare('DELETE FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id) RETURNING storage_key, thumbnail_key')
 			.bind(id, ownerId)
 	]);
@@ -482,7 +567,8 @@ export async function deleteItem(env: Env, ownerId: string | null, id: string): 
 	if (!row) throw new Error('Item not found');
 	await Promise.all([
 		cleanMediaKey(db, env.MEDIA, row.storage_key),
-		row.thumbnail_key && cleanMediaKey(db, env.MEDIA, row.thumbnail_key)
+		row.thumbnail_key && cleanMediaKey(db, env.MEDIA, row.thumbnail_key),
+		removeVector(env, id)
 	]);
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { viewFromUrl, viewHref } from '$lib/view';
+import { hasOperator, viewFromUrl, viewHref, withOperator } from '$lib/view';
 
 const at = (href: string) => viewFromUrl(new URL(href, 'https://lmacaw.test'));
 
@@ -16,4 +16,13 @@ test('every view round-trips through the URL', () => {
 test('an unknown view falls back to the library', () => {
 	expect(at('/?view=collection')).toEqual({ scope: 'library', collection: '' });
 	expect(at('/?view=nope')).toEqual({ scope: 'library', collection: '' });
+});
+
+test('filter chips add, replace and remove operators in the query, keeping the rest', () => {
+	expect(withOperator('cat', 'type:', 'type:gif')).toBe('cat type:gif');
+	expect(withOperator('cat TYPE:image  #meo', 'type:', 'type:gif')).toBe('cat #meo type:gif');
+	expect(withOperator('cat type:gif', 'type:', null)).toBe('cat');
+	expect(withOperator('', 'is:fav', 'is:fav')).toBe('is:fav');
+	expect(hasOperator('cat Type:GIF', 'type:gif')).toBe(true);
+	expect(hasOperator('cat type:gifs', 'type:gif')).toBe(false);
 });

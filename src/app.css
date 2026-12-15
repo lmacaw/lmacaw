@@ -167,6 +167,26 @@ textarea.input { resize: vertical; }
 .search input::-webkit-search-cancel-button { cursor: pointer; }
 .menu-button, .search-close { display: none; }
 .search-icon { display: contents; }
+/* Search syntax hint: floats under the focused, empty search box so nothing below it moves. */
+.search { position: relative; }
+.search-syntax { position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; padding: 5px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--muted); box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; }
+.search-syntax code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+/* Filter chips: each edits ?q or ?sort. */
+.filters { display: flex; align-items: center; gap: 6px; padding: 10px 18px 0; overflow-x: auto; scrollbar-width: none; }
+.chip { flex: none; height: 28px; padding: 0 11px; border: 1.5px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 520; transition: background-color .15s, color .15s; }
+.chip:hover { background: var(--hover); color: var(--text); }
+.chip[aria-pressed='true'] { border-color: transparent; background: var(--active); color: var(--text); }
+.filters-gap { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
+/* Meme of the day: one tile-styled card above the grid. */
+.motd { padding: 14px 18px 0; }
+.motd-card { display: flex; align-items: center; gap: 14px; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+.motd-tile { flex: none; width: 132px; aspect-ratio: 1; overflow: hidden; border-radius: 18px; border: 1.5px solid var(--line); background: var(--tile); }
+.motd-tile img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s ease-out; }
+.motd-tile img.ready { opacity: 1; }
+.motd-card:hover .motd-tile { border-color: var(--muted); }
+.motd-text { display: grid; gap: 3px; min-width: 0; }
+.motd-caption { color: var(--muted); font-size: 12px; font-weight: 520; }
+.motd-label { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-weight: 560; }
 .subtle-bar { padding: 7px 20px; color: var(--muted); font-size: 12.5px; border-bottom: 1px solid var(--line); }
 
 /* Gallery: edge-to-edge equal squares, no borders, no gaps. */
@@ -294,6 +314,10 @@ dialog::backdrop { background: var(--scrim); }
 	.topbar .add-button svg { width: 18px; height: 18px; stroke-width: 2.4; }
 	.add-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 	.gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+	.filters { padding: 10px 8px 0; }
+	.motd { padding: 10px 8px 0; }
+	.motd-tile { width: 96px; border-radius: 14px; }
+	.search-syntax { right: auto; left: 0; }
 	.detail-dialog { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
 	.detail { grid-template-columns: 1fr; grid-template-rows: minmax(200px, 48dvh) auto; height: auto; min-height: 100%; overflow-y: auto; }
 	.detail-dialog { overflow-y: auto; }
@@ -311,6 +335,7 @@ dialog::backdrop { background: var(--scrim); }
 	.site-footer a { min-height: 44px; }
 	.check input { width: 20px; height: 20px; }
 	.search { height: 44px; }
+	.chip { height: 40px; }
 	.topbar { height: 56px; }
 }
 

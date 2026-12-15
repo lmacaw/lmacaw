@@ -121,8 +121,9 @@ the reporter is stored: a report is one row per meme and reason, with a count an
 
 Moderators and admins work through **Review → Reports** on the admin host. Dismiss closes a
 meme's reports; Hide (a reason is required) unshares the meme and moves its media to new R2 keys,
-so signed links already handed out stop working within a cron minute. The meme stays in its
-owner's library, and a moderator can share it again. Admins see every dismiss and hide under
+so signed links and cached thumbnails already handed out stop working at once. The meme stays in
+its owner's library; only a moderator or admin can share it again. The anonymous feed is cached
+for 60 seconds, so its metadata can linger that long. Admins see every dismiss and hide under
 **Review → Activity**.
 
 The report endpoint stores no IP, so flood control is a Cloudflare WAF rate-limiting rule. Add it

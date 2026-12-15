@@ -8,7 +8,7 @@ export type Item = {
 };
 export type Collection = { id: string; name: string; hasItem?: boolean };
 export type Discovery = { id: string; title: string; thumbnail: string; attribution: string; saved: boolean };
-export type Scope = 'library' | 'favorites' | 'shared' | 'collection' | 'discover' | 'reports';
+export type Scope = 'library' | 'favorites' | 'shared' | 'collection' | 'discover' | 'reports' | 'activity';
 export type Role = 'member' | 'moderator' | 'admin';
 export type ReportReason = 'copyright' | 'offensive' | 'personal_info' | 'spam' | 'other';
 export type ReportGroup = {

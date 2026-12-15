@@ -355,3 +355,8 @@ dialog::backdrop { background: var(--scrim); }
 	.queue-actions { position: sticky; bottom: 0; padding-bottom: max(16px, env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
 	.queue-actions:not(.queue-hide) .button { flex: 1; justify-content: center; }
 }
+.activity { display: grid; margin: 0; padding: 8px 20px 24px; list-style: none; }
+.activity li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.activity-action { font-weight: 560; }
+.activity-note { overflow-wrap: anywhere; }
+.activity-meta { flex-basis: 100%; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }

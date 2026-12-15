@@ -7,6 +7,7 @@
 	import DetailDialog from '$lib/components/DetailDialog.svelte';
 	import ReportDialog from '$lib/components/ReportDialog.svelte';
 	import ReviewQueue from '$lib/components/ReviewQueue.svelte';
+	import Activity from '$lib/components/Activity.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { lightDismiss } from '$lib/dialog';
@@ -47,8 +48,9 @@
 		lastScrollY = y;
 	}
 	const canModerate = $derived(data.role === 'moderator' || data.role === 'admin');
-	const reviewScope = (value: Scope) => value === 'reports';
-	const scope = $derived<Scope>(publicLibrary ? 'shared' : reviewScope(selectedScope) && !canModerate ? 'library' : selectedScope);
+	const reviewScope = (value: Scope) => value === 'reports' || value === 'activity';
+	const allowed = (value: Scope) => value === 'activity' ? data.role === 'admin' : value === 'reports' ? canModerate : true;
+	const scope = $derived<Scope>(publicLibrary ? 'shared' : allowed(selectedScope) ? selectedScope : 'library');
 	let reporting = $state<string | null>(null);
 	let theme = $state<'system' | 'light' | 'dark'>('system'), menuOpen = $state(false), dragging = $state(false);
 	let items: Item[] = $state([]), loaded = $state(false), loadFailed = $state(false), hasMore = $state(false), loadingMore = $state(false), moreFailed = $state(false), nextCursor: string | null = null, semanticAvailable = $state(false);
@@ -61,7 +63,7 @@
 	let requestNumber = 0, searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const collectionName = $derived(collections.find((collection) => collection.id === selectedCollection)?.name ?? 'Collection');
-	const title = $derived({ library: 'Library', favorites: 'Favorites', shared: 'Shared', discover: 'Discover', collection: collectionName, reports: 'Reports' }[scope]);
+	const title = $derived({ library: 'Library', favorites: 'Favorites', shared: 'Shared', discover: 'Discover', collection: collectionName, reports: 'Reports', activity: 'Activity' }[scope]);
 
 	// A message that offers a download stays longer, so there is time to reach its link.
 	function notify(text: string, download: Item | null = null, duration = download ? 10000 : 4000) {
@@ -498,7 +500,7 @@
 		{#if !publicLibrary && user}
 			<Sidebar
 				{scope} {selectedCollection} {collections} {theme} {invitationLink} open={menuOpen}
-				email={user.email} canInvite={data.isAdmin && !publicMode} {publicMode} {canModerate}
+				email={user.email} canInvite={data.isAdmin && !publicMode} {publicMode} {canModerate} isAdmin={data.role === 'admin'}
 				onselect={select} onnewcollection={() => openForm('collection')} oninvite={invite}
 				ontheme={setTheme} onsignout={signOut} onclose={closeMenu}
 			/>
@@ -533,6 +535,8 @@
 
 			{#if scope === 'reports'}
 				<ReviewQueue onnotify={(text) => notify(text)} />
+			{:else if scope === 'activity'}
+				<Activity />
 			{:else if scope === 'discover'}
 				{#if discoveries.length}
 					<ul class="gallery" aria-label="Openverse results">

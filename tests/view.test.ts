@@ -9,7 +9,7 @@ test('the home URL is the library, so the brand link returns to it', () => {
 });
 
 test('every view round-trips through the URL', () => {
-	for (const scope of ['library', 'favorites', 'shared', 'discover', 'reports'] as const) expect(at(viewHref(scope))).toEqual({ scope, collection: '' });
+	for (const scope of ['library', 'favorites', 'shared', 'discover', 'reports', 'activity'] as const) expect(at(viewHref(scope))).toEqual({ scope, collection: '' });
 	expect(at(viewHref('collection', 'a b&c'))).toEqual({ scope: 'collection', collection: 'a b&c' });
 });
 

@@ -152,3 +152,22 @@ export async function hideItem(env: Env, actorId: string, itemId: string, note: 
 	await queue(fresh);
 	return await one(db, 'SELECT 1 AS x FROM items WHERE id = ?', itemId) ? 'conflict' : 'missing';
 }
+
+export type AuditEntry = {
+	id: string; action: string; actor_email: string; item_id: string | null; target_user_id: string | null;
+	detail: unknown; created_at: number;
+};
+
+/** The moderation log, newest first. `cursor` is the (created_at, id) of the last entry already shown. */
+export async function listAudit(db: D1Database, cursor: { createdAt: number; id: string } | null, limit = 50):
+	Promise<{ entries: AuditEntry[]; nextCursor: string | null }> {
+	const rows = await many<AuditEntry & { detail: string | null }>(db, `
+		SELECT a.id, a.action, u.email AS actor_email, a.item_id, a.target_user_id, a.detail, a.created_at
+		FROM audit_log a JOIN users u ON u.id = a.actor_id
+		WHERE ? IS NULL OR (a.created_at, a.id) < (?, ?)
+		ORDER BY a.created_at DESC, a.id DESC LIMIT ?
+	`, cursor?.createdAt ?? null, cursor?.createdAt ?? 0, cursor?.id ?? '', limit + 1);
+	const entries = rows.slice(0, limit).map((row) => ({ ...row, detail: row.detail === null ? null : JSON.parse(row.detail) }));
+	const last = entries.at(-1);
+	return { entries, nextCursor: rows.length > limit && last ? `${last.created_at}_${last.id}` : null };
+}

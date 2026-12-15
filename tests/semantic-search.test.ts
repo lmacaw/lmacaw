@@ -120,3 +120,13 @@ test('later pages, empty queries and fake or off modes never embed', async () =>
 	expect(stubs.calls.embed).toBe(0);
 	expect(stubs.calls.query).toBe(0);
 });
+
+test('search operators filter vector matches too', async () => {
+	const owner = await user();
+	const stubs = liveStubs();
+	await library(owner, stubs);
+	// Neither test item is a GIF, so type:gif must drop the vector match as well as the keyword hit.
+	const result = await listItems(stubs.env, owner, { query: 'zebra type:gif' });
+	expect(ids(result)).toEqual([]);
+	expect(result.semanticAvailable).toBe(true);
+});

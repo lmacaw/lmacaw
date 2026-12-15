@@ -31,8 +31,11 @@ export const GET: RequestHandler = async (event) => {
 	const collection = url.searchParams.get('collection');
 	if (collection !== null && !validItemId(collection)) return json({ error: 'Invalid collection' }, { status: 400 });
 
+	const sort = url.searchParams.get('sort') ?? 'new';
+	if (sort !== 'new' && sort !== 'old') return json({ error: 'Invalid sort' }, { status: 400 });
+
 	const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200);
-	const result = await listItems(env, caller, { scope, collection: collection?.toLowerCase(), query, page, cursor });
+	const result = await listItems(env, caller, { scope, collection: collection?.toLowerCase(), query, page, cursor, sort });
 	// The last allowed page reports no more, so infinite scroll stops instead of hitting the 400.
 	if (!cursor && caller === null && page >= anonPageLimit) Object.assign(result, { hasMore: false, nextCursor: null });
 	// Only the anonymous unsearched shared feed is the same for everyone; search stays uncached to keep the CDN key space small.
@@ -98,9 +101,17 @@ export const POST: RequestHandler = async (event) => {
 		}
 	}
 
+	// Optional fields typed in the Add dialog, checked by createItem like an item patch.
+	const description = form.get('description') ?? '';
+	const tags = form.getAll('tags');
+	if (typeof description !== 'string' || !tags.every((tag) => typeof tag === 'string')) {
+		return json({ error: 'Invalid request' }, { status: 400 });
+	}
+	const initial = description || tags.length ? { description, tags: tags as string[], extractedText: null } : undefined;
+
 	try {
 		const { item, duplicate } = await createItem(env, caller!.id, {
-			original, thumbnail, sha256, width: Number(width), height: Number(height), source,
+			original, thumbnail, sha256, width: Number(width), height: Number(height), source, initial,
 			shared: authMode(env) === 'public'
 		});
 		// Duplicates too, so re-adding an image from a collection puts it there.

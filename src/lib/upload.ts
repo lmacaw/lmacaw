@@ -1,6 +1,6 @@
 import { prepareUpload } from './thumbnail';
 
-export async function uploadFile(file: Blob, extra?: { openverse?: string; collection?: string; sha256?: string }): Promise<Response> {
+export async function uploadFile(file: Blob, extra?: { openverse?: string; collection?: string; sha256?: string; description?: string; tags?: string[] }): Promise<Response> {
 	const { thumbnail, sha256, width, height } = await prepareUpload(file, extra?.sha256);
 	const body = new FormData();
 	body.set('file', file);
@@ -10,6 +10,8 @@ export async function uploadFile(file: Blob, extra?: { openverse?: string; colle
 	body.set('height', String(height));
 	if (extra?.openverse) body.set('openverse', extra.openverse);
 	if (extra?.collection) body.set('collection', extra.collection);
+	if (extra?.description) body.set('description', extra.description);
+	for (const tag of extra?.tags ?? []) body.append('tags', tag);
 	return fetch('/api/v1/items', { method: 'POST', body });
 }
 

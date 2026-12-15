@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
-import { expect, test } from 'vitest';
-import { runScheduled } from '$lib/server/cron';
+import { expect, test, vi } from 'vitest';
+import { runScheduled, scheduledTasks } from '$lib/server/cron';
 import { createItem } from '$lib/server/library';
 import { newKey } from '$lib/server/storage';
 import { createTestItem, imageInput, png, unsignedEnv, user } from './fixtures';
@@ -51,4 +51,31 @@ test('a failed upload queues its media when the cleanup delete also fails, and c
 	await runScheduled(unsignedEnv);
 	expect(await env.MEDIA.head(written[0])).toBeNull();
 	expect(await queued(written[0])).toBeNull();
+});
+
+test('a failing scheduled task never stops the others', async () => {
+	const key = newKey();
+	await env.MEDIA.put(key, png);
+	await queue(key);
+	const ran: string[] = [];
+	const tasks = [
+		{ name: 'ai', run: async () => { ran.push('ai'); throw new Error('AI down'); } },
+		...scheduledTasks.filter((task) => task.name !== 'ai')
+	];
+	const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+	try {
+		await runScheduled(unsignedEnv, tasks);
+	} finally {
+		errors.mockRestore();
+	}
+	expect(ran).toEqual(['ai']);
+	expect(await queued(key)).toBeNull();
+});
+
+test('the scheduled handler runs queued AI jobs', async () => {
+	await env.DB.prepare('DELETE FROM ai_jobs').run();
+	const { item } = await createTestItem(await user());
+	await runScheduled(unsignedEnv);
+	const job = await env.DB.prepare('SELECT state FROM ai_jobs WHERE item_id = ?').bind(item.id).first();
+	expect(job).toEqual({ state: 'complete' });
 });

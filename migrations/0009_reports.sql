@@ -1,4 +1,4 @@
--- Visitor reports and the moderation log (spec 2026-12-09). 0006 and 0007 are taken by the AI and search branches.
+-- Visitor reports and the moderation log (spec 2026-12-09). 0006 (AI), 0007 (search) and 0008 (media) belong to other branches.
 
 -- One row per item and reason, and nothing about the visitor who reported it.
 CREATE TABLE reports (

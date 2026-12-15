@@ -465,7 +465,8 @@ export async function createItem(env: Env, ownerId: string, input: NewItem): Pro
 }
 
 /** `ownerId` is from libraryOwner: null updates the item whoever owns it. */
-export async function updateItem(env: Env, ownerId: string | null, id: string, patch: ItemPatch): Promise<void> {
+/** `mayUnhide` false: sharing an item a moderator hid is refused with 'Hidden by a moderator'. */
+export async function updateItem(env: Env, ownerId: string | null, id: string, patch: ItemPatch, { mayUnhide = true } = {}): Promise<void> {
 	if (!isItemPatch(patch)) throw new InvalidItemError('Invalid request');
 	const db = env.DB;
 	const { description, tags, extractedText, favorite, shared } = patch;
@@ -474,12 +475,13 @@ export async function updateItem(env: Env, ownerId: string | null, id: string, p
 		db.prepare(`
 			UPDATE items SET description = coalesce(?, description), tags = coalesce(?, tags),
 				ocr_override = coalesce(?, ocr_override), favorite = coalesce(?, favorite),
-				shared = coalesce(?, shared), revision = revision + ?
-			WHERE id = ? AND owner_id = coalesce(?, owner_id)
+				shared = coalesce(?, shared), revision = revision + ?,
+				hidden_at = CASE WHEN ? = 1 THEN NULL ELSE hidden_at END
+			WHERE id = ? AND owner_id = coalesce(?, owner_id) AND (? = 1 OR hidden_at IS NULL OR coalesce(?, 0) = 0)
 			RETURNING id
 		`).bind(description ?? null, tags === undefined ? null : JSON.stringify(tags), extractedText ?? null,
 			favorite === undefined ? null : Number(favorite), shared === undefined ? null : Number(shared),
-			Number(textChanged), id, ownerId)
+			Number(textChanged), shared === true ? 1 : 0, id, ownerId, Number(mayUnhide), shared === undefined ? null : Number(shared))
 	];
 	if (textChanged) {
 		statements.push(
@@ -492,7 +494,10 @@ export async function updateItem(env: Env, ownerId: string | null, id: string, p
 	}
 	if (textChanged || shared !== undefined) statements.push(...indexItem(db, id, ownerId ?? undefined));
 	const [updated] = await db.batch(statements);
-	if (!updated.results.length) throw new Error('Item not found');
+	if (!updated.results.length) {
+		const hidden = await one(db, 'SELECT 1 AS x FROM items WHERE id = ? AND owner_id = coalesce(?, owner_id) AND hidden_at IS NOT NULL', id, ownerId);
+		throw new Error(hidden ? 'Hidden by a moderator' : 'Item not found');
+	}
 	if (shared !== undefined) await syncVectorShared(env, id, shared);
 }
 
@@ -515,7 +520,7 @@ export async function saveSharedCopy(env: Env, userId: string, itemId: string): 
 	});
 }
 
-async function cleanMediaKey(db: D1Database, bucket: R2Bucket, key: string): Promise<void> {
+export async function cleanMediaKey(db: D1Database, bucket: R2Bucket, key: string): Promise<void> {
 	try {
 		await deleteObject(bucket, key);
 		await run(db, 'DELETE FROM media_deletions WHERE storage_key = ?', key);

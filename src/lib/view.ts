@@ -1,7 +1,8 @@
 import type { Scope } from './types';
 
 // The current view lives in the URL, so reload, Back and links to "/" all land on the right view.
-const scopes: Scope[] = ['library', 'favorites', 'shared', 'discover'];
+// Views a caller lacks the role for fall back to the library in the page, not here.
+const scopes: Scope[] = ['library', 'favorites', 'shared', 'discover', 'reports', 'activity'];
 
 export function viewFromUrl(url: URL): { scope: Scope; collection: string } {
 	const collection = url.searchParams.get('collection');

@@ -121,6 +121,25 @@ In public mode the person must also be admitted by the Cloudflare Access applica
 `ADMIN_HOST` before the DB role has any effect: Access is the authentication gate, and the
 `role` column is the authorization truth.
 
+### Reports and takedowns
+
+Anyone viewing a public meme can report it from the detail view (Report, flag icon) with one of
+five reasons: copyright, offensive, personal information, spam, or something else. Nothing about
+the reporter is stored: a report is one row per meme and reason, with a count and timestamps.
+
+Moderators and admins work through **Review → Reports** on the admin host. Dismiss closes a
+meme's reports; Hide (a reason is required) unshares the meme and moves its media to new R2 keys,
+so signed links and cached thumbnails already handed out stop working at once. The meme stays in
+its owner's library; only a moderator or admin can share it again. The anonymous feed is cached
+for 60 seconds, so its metadata can linger that long. Admins see every dismiss and hide under
+**Review → Activity**.
+
+The report endpoint stores no IP, so flood control is a Cloudflare WAF rate-limiting rule. Add it
+once in the dashboard (Security → WAF → Rate limiting rules; the Free plan includes one rule):
+
+- If incoming requests match: `http.request.uri.path eq "/api/v1/reports" and http.request.method eq "POST"`
+- Characteristics: IP; rate: 10 requests per 10 seconds; action: Block for 10 seconds.
+
 ### AI analysis and semantic search
 
 The per-minute cron describes new images with `@cf/meta/llama-3.2-11b-vision-instruct`, embeds the

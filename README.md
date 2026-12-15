@@ -113,6 +113,32 @@ In public mode the person must also be admitted by the Cloudflare Access applica
 `ADMIN_HOST` before the DB role has any effect: Access is the authentication gate, and the
 `role` column is the authorization truth.
 
+### AI analysis and semantic search
+
+The per-minute cron describes new images with `@cf/meta/llama-3.2-11b-vision-instruct`, embeds the
+merged text with `@cf/baai/bge-m3`, and stores one vector per item in the Vectorize index
+`lmacaw-items` (1024 dimensions, cosine, metadata indexes `owner_id` and `shared`). Search runs
+keyword FTS first and appends vector matches on page 1. AI is never needed for upload, keyword search
+or browsing, and its results never overwrite owner edits.
+
+Limits (UTC day, Workers Free): `AI_DAILY_NEURONS` (default 9000; an image counts 35, an embedding 1),
+`VECTOR_QUERIES_PER_DAY` (300) and `VECTOR_LIMIT` (4500 stored vectors). When a limit is reached, jobs
+wait and search is keyword only. A job is retried up to 5 times, then marked failed (Retry AI in the
+item dialog). `AI_MODE=fake` uses local fakes (tests, `.dev.vars.example`; no semantic search) and
+`AI_MODE=off` turns AI off.
+
+One-time setup on the Cloudflare account:
+
+```sh
+npx wrangler vectorize create lmacaw-items --dimensions=1024 --metric=cosine
+npx wrangler vectorize create-metadata-index lmacaw-items --property-name=owner_id --type=string
+npx wrangler vectorize create-metadata-index lmacaw-items --property-name=shared --type=string
+```
+
+Create the metadata indexes before the first vector is inserted. The Llama vision model also needs a
+one-time licence agreement per account: send it the prompt `agree` once (for example from the Workers
+AI playground in the dashboard).
+
 ### Discord backup (optional)
 
 An off-site copy of every new original, posted to one Discord webhook by the per-minute cron

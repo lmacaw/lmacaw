@@ -37,7 +37,7 @@ export const GET: RequestHandler = async (event) => {
 	if (!cursor && caller === null && page >= anonPageLimit) Object.assign(result, { hasMore: false, nextCursor: null });
 	// Only the anonymous unsearched shared feed is the same for everyone; search stays uncached to keep the CDN key space small.
 	const headers = caller === null && !query ? publicListHeaders : privateHeaders;
-	return json({ ...result, semanticAvailable: false }, { headers });
+	return json(result, { headers });
 };
 
 export const POST: RequestHandler = async (event) => {

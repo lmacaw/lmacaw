@@ -37,14 +37,14 @@ test('picks one shared item per UTC day from the day number, stable all day and 
 	expect(pick).toMatchObject({ shared: true, favorite: false, thumbnail_url: `/api/v1/items/${pick?.id}/media?size=thumbnail` });
 });
 
-test('is public and cached for an hour in public mode, and members-only and private in password mode', async () => {
+test('is public and cached for a minute in public mode, and members-only and private in password mode', async () => {
 	const response = await motd(null);
 	expect(response.status).toBe(200);
-	expect(response.headers.get('cache-control')).toBe('public, max-age=3600');
+	expect(response.headers.get('cache-control')).toBe('public, max-age=60');
 	expect((await response.json()).item.shared).toBe(true);
 
 	expect((await motd(null, false)).status).toBe(401);
 	const member = await motd(await user(), false);
 	expect(member.status).toBe(200);
-	expect(member.headers.get('cache-control')).toBe('private, max-age=3600');
+	expect(member.headers.get('cache-control')).toBe('private, max-age=60');
 });

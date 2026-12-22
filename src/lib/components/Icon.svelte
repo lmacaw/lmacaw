@@ -21,6 +21,10 @@
 		sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
 		moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
 		monitor: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
+		flag: '<path d="M5 21V4m0 0h12l-2.5 4.5L17 13H5"/>',
+		check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+		'eye-off': '<path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6a17 17 0 0 1-2.8 3.4M6.5 7.6A16.6 16.6 0 0 0 2.5 12c1 1.5 4.5 6 9.5 6a9.5 9.5 0 0 0 4.4-1.1M9.9 10a3 3 0 0 0 4.2 4.2"/>',
+		'arrow-left': '<path d="M19 12H5m6-6-6 6 6 6"/>',
 		logout: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10"/>'
 	} as const;
 	let { name, size = 18, filled = false }: { name: keyof typeof paths; size?: number; filled?: boolean } = $props();
